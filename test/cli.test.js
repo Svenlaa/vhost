@@ -153,7 +153,6 @@ test('managed service CLI flags and service commands invoke vhost methods', asyn
 
   const output = await captureOutput(async () => {
     await main(['link', '--service'], { vhost });
-    await main(['link', '--ssr'], { vhost });
     await main(['start', 'nuxt-app'], { vhost });
     await main(['stop', 'nuxt-app'], { vhost });
     await main(['restart', 'nuxt-app'], { vhost });
@@ -161,13 +160,12 @@ test('managed service CLI flags and service commands invoke vhost methods', asyn
   });
 
   assert.equal(calls[0][1].serviceMode, true);
-  assert.equal(calls[1][1].serviceMode, true);
-  assert.deepEqual(calls[2], ['service', 'nuxt-app', 'start']);
-  assert.deepEqual(calls[3], ['service', 'nuxt-app', 'stop']);
-  assert.deepEqual(calls[4], ['service', 'nuxt-app', 'restart']);
-  assert.deepEqual(calls[5], ['restart-caddy']);
+  assert.deepEqual(calls[1], ['service', 'nuxt-app', 'start']);
+  assert.deepEqual(calls[2], ['service', 'nuxt-app', 'stop']);
+  assert.deepEqual(calls[3], ['service', 'nuxt-app', 'restart']);
+  assert.deepEqual(calls[4], ['restart-caddy']);
   assert.match(output[0], /vhost-service-nuxt-app\.test\.service/);
-  assert.equal(output[5], 'Caddy restarted');
+  assert.equal(output[4], 'Caddy restarted');
 });
 
 async function captureOutput(callback) {

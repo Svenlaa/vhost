@@ -1,44 +1,42 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const REPO_ROOT = dirname(import.meta.dirname);
 
 export const DEFAULT_CONFIG_FILE = join(homedir(), '.config', 'vhost', 'config.json');
 export const DEFAULT_SCAN_DIRS = ['~/dev', '~/Projects'];
 export const DEFAULT_TLD = 'test';
 export const COMMON_WORKSPACE_DIRS = ['~/dev', '~/Projects', '~/Code', '~/code', '~/workspace', '~/src', '~/repos'];
-const LAUNCHER_KEYS = ['ide', 'agy', 'terminal', 'files'];
+export const LAUNCHER_KEYS = ['ide', 'agy', 'terminal', 'files'];
+
+function badConfig(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
+}
 
 export function normalizeTld(value) {
   const cleaned = String(value ?? '').trim().replace(/^\.+|\.+$/g, '').toLowerCase();
   if (!cleaned) {
-    const error = new Error('TLD cannot be empty');
-    error.statusCode = 400;
-    throw error;
+    throw badConfig('TLD cannot be empty');
   }
   if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(cleaned)) {
-    const error = new Error(`Invalid TLD: "${value}". Use letters, numbers, and hyphens (e.g. test, internal).`);
-    error.statusCode = 400;
-    throw error;
+    throw badConfig(`Invalid TLD: "${value}". Use letters, numbers, and hyphens (e.g. test, internal).`);
   }
   return cleaned;
 }
 
 export function detectDefaultScanDirs(homeDir = homedir()) {
-  const found = [];
-  for (const entry of COMMON_WORKSPACE_DIRS) {
+  const found = COMMON_WORKSPACE_DIRS.filter((entry) => {
     const fullPath = entry.startsWith('~/') ? join(homeDir, entry.slice(2)) : entry;
     try {
-      if (statSync(fullPath).isDirectory()) {
-        found.push(entry);
-      }
+      return statSync(fullPath).isDirectory();
     } catch {
-      continue;
+      return false;
     }
-  }
+  });
   return found.length > 0 ? found : [...DEFAULT_SCAN_DIRS];
 }
 
@@ -66,7 +64,6 @@ export function expandHome(value) {
 
 export function loadConfig(configFile = process.env.VHOST_CONFIG_FILE ?? DEFAULT_CONFIG_FILE) {
   let stored = {};
-
   if (configFile && existsSync(configFile)) {
     try {
       const parsed = JSON.parse(readFileSync(configFile, 'utf8'));
@@ -80,30 +77,23 @@ export function loadConfig(configFile = process.env.VHOST_CONFIG_FILE ?? DEFAULT
 
   let scanDirs = Array.isArray(stored.scanDirs)
     ? stored.scanDirs.map((dir) => String(dir ?? '').trim()).filter(Boolean)
-    : detectDefaultScanDirs();
-
+    : [];
   if (scanDirs.length === 0) {
     scanDirs = detectDefaultScanDirs();
   }
 
-  const envScanDirs = process.env.VHOST_SCAN_DIRS;
-  if (envScanDirs && envScanDirs.trim()) {
-    scanDirs = envScanDirs
-      .split(':')
-      .map((dir) => dir.trim())
-      .filter(Boolean);
+  const envScanDirs = process.env.VHOST_SCAN_DIRS?.trim();
+  if (envScanDirs) {
+    scanDirs = envScanDirs.split(':').map((dir) => dir.trim()).filter(Boolean);
   }
 
   const rawLaunchers =
     stored.launchers && typeof stored.launchers === 'object' && !Array.isArray(stored.launchers)
       ? stored.launchers
       : {};
-
-  const launchers = {};
-  for (const key of LAUNCHER_KEYS) {
-    const val = typeof rawLaunchers[key] === 'string' ? rawLaunchers[key].trim() : '';
-    launchers[key] = val;
-  }
+  const launchers = Object.fromEntries(
+    LAUNCHER_KEYS.map((key) => [key, typeof rawLaunchers[key] === 'string' ? rawLaunchers[key].trim() : '']),
+  );
 
   let tld = DEFAULT_TLD;
   const rawTld = process.env.VHOST_TLD ?? stored.tld;
@@ -129,18 +119,11 @@ function validateLauncherCommand(value, key) {
     return '';
   }
   if (typeof value !== 'string') {
-    const error = new Error(`Launcher override for "${key}" must be a string`);
-    error.statusCode = 400;
-    throw error;
+    throw badConfig(`Launcher override for "${key}" must be a string`);
   }
   const trimmed = value.trim();
-  if (!trimmed) {
-    return '';
-  }
-  if (/[\s;&|`$<>\\'"\n\r]/.test(trimmed)) {
-    const error = new Error(`Invalid launcher executable for "${key}": must be a single command name or path without spaces or shell characters`);
-    error.statusCode = 400;
-    throw error;
+  if (trimmed && /[\s;&|`$<>\\'"\n\r]/.test(trimmed)) {
+    throw badConfig(`Invalid launcher executable for "${key}": must be a single command name or path without spaces or shell characters`);
   }
   return trimmed;
 }
@@ -150,34 +133,22 @@ export async function saveConfig(
   configFile = process.env.VHOST_CONFIG_FILE ?? DEFAULT_CONFIG_FILE,
 ) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    const error = new Error('Config payload must be a JSON object');
-    error.statusCode = 400;
-    throw error;
+    throw badConfig('Config payload must be a JSON object');
   }
 
   const current = loadConfig(configFile);
+  const tld = input.tld !== undefined ? normalizeTld(input.tld) : current.tld;
   let scanDirs = current.scanDirs;
-  let tld = current.tld;
-
-  if (input.tld !== undefined) {
-    tld = normalizeTld(input.tld);
-  }
 
   if (input.scanDirs !== undefined) {
     if (!Array.isArray(input.scanDirs)) {
-      const error = new Error('"scanDirs" must be an array of directory paths');
-      error.statusCode = 400;
-      throw error;
+      throw badConfig('"scanDirs" must be an array of directory paths');
     }
     const cleaned = [...new Set(
-      input.scanDirs
-        .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-        .filter(Boolean),
+      input.scanDirs.map((entry) => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean),
     )];
     if (cleaned.length === 0) {
-      const error = new Error('Provide at least one workspace directory');
-      error.statusCode = 400;
-      throw error;
+      throw badConfig('Provide at least one workspace directory');
     }
     scanDirs = cleaned;
   }
@@ -185,9 +156,7 @@ export async function saveConfig(
   const launchers = { ...current.launchers };
   if (input.launchers !== undefined) {
     if (!input.launchers || typeof input.launchers !== 'object' || Array.isArray(input.launchers)) {
-      const error = new Error('"launchers" must be an object');
-      error.statusCode = 400;
-      throw error;
+      throw badConfig('"launchers" must be an object');
     }
     for (const key of LAUNCHER_KEYS) {
       if (key in input.launchers) {
@@ -196,9 +165,8 @@ export async function saveConfig(
     }
   }
 
-  const toWrite = { tld, scanDirs, launchers };
   await mkdir(dirname(configFile), { recursive: true });
-  await writeFile(configFile, `${JSON.stringify(toWrite, null, 2)}\n`, 'utf8');
+  await writeFile(configFile, `${JSON.stringify({ tld, scanDirs, launchers }, null, 2)}\n`, 'utf8');
 
   return {
     configFile,
@@ -207,12 +175,4 @@ export async function saveConfig(
     resolvedScanDirs: [...new Set(scanDirs.map(expandHome).filter(Boolean))],
     launchers,
   };
-}
-
-export async function readConfigRaw(configFile = process.env.VHOST_CONFIG_FILE ?? DEFAULT_CONFIG_FILE) {
-  try {
-    return JSON.parse(await readFile(configFile, 'utf8'));
-  } catch {
-    return null;
-  }
 }

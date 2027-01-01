@@ -1,32 +1,31 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import net from 'node:net';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { DEFAULT_TLD, loadConfig } from './config.js';
+import { DEFAULT_TLD, getRepoRoot, loadConfig } from './config.js';
 import { WEB_FRAMEWORK_NAMES, prettyDriver, resolveTarget } from './drivers.js';
 import { buildFaviconUrl, findProjectFavicon } from './favicons.js';
 import { exists } from './fs-utils.js';
 
 const execFileAsync = promisify(execFile);
-const SELF_ROOT = resolve(dirname(dirname(fileURLToPath(import.meta.url))));
+const SELF_ROOT = resolve(getRepoRoot());
 
-export { prettyDriver };
+export { prettyDriver, buildFaviconUrl, findProjectFavicon };
 
 export function getDefaultScanDirs(configFile) {
   return loadConfig(configFile).resolvedScanDirs;
 }
 
 export const GIT_PROVIDER_SPECS = Object.freeze([
-  { id: 'github', label: 'GitHub' },
-  { id: 'gitlab', label: 'GitLab' },
-  { id: 'bitbucket', label: 'Bitbucket' },
-  { id: 'codeberg', label: 'Codeberg' },
-  { id: 'forgejo', label: 'Forgejo' },
-  { id: 'gitea', label: 'Gitea' },
-  { id: 'sourcehut', label: 'SourceHut' },
-  { id: 'tangled', label: 'Tangled' },
+  { id: 'github', label: 'GitHub', domains: ['github.com'], labelPrefix: 'github' },
+  { id: 'gitlab', label: 'GitLab', domains: ['gitlab.com'], labelPrefix: 'gitlab' },
+  { id: 'bitbucket', label: 'Bitbucket', domains: ['bitbucket.org'], labelPrefix: 'bitbucket' },
+  { id: 'codeberg', label: 'Codeberg', domains: ['codeberg.org'] },
+  { id: 'forgejo', label: 'Forgejo', domains: ['forgejo.org'], labelPrefix: 'forgejo' },
+  { id: 'gitea', label: 'Gitea', domains: ['gitea.com', 'gitea.io'], labelPrefix: 'gitea' },
+  { id: 'sourcehut', label: 'SourceHut', domains: ['sr.ht', 'sourcehut.org'] },
+  { id: 'tangled', label: 'Tangled', domains: ['tangled.sh', 'tangled.org'] },
 ]);
 
 export const GIT_PROVIDERS = Object.freeze(GIT_PROVIDER_SPECS.map((spec) => spec.id));
@@ -47,15 +46,11 @@ export function parseGitRemoteToWebUrl(remoteUrl) {
     return null;
   }
 
-  // SCP-style SSH: git@github.com:owner/repo.git (must not have a URL scheme like ssh://)
+  // SCP-style SSH: git@github.com:owner/repo.git
   const scpMatch = trimmed.match(/^[^@\s/:]+@([^:\s/]+):([^:\s].*)$/);
   if (scpMatch) {
-    const [, host, rawPath] = scpMatch;
-    const cleanPath = rawPath.replace(/\.git$/i, '').replace(/^\/+/, '');
-    if (!cleanPath) {
-      return null;
-    }
-    return normalizeRemoteWebUrl(host, cleanPath);
+    const cleanPath = scpMatch[2].replace(/\.git$/i, '').replace(/^\/+/, '');
+    return cleanPath ? normalizeRemoteWebUrl(scpMatch[1], cleanPath) : null;
   }
 
   let parsed;
@@ -67,15 +62,11 @@ export function parseGitRemoteToWebUrl(remoteUrl) {
 
   if (parsed.protocol === 'ssh:' || parsed.protocol === 'git:' || parsed.protocol === 'git+ssh:') {
     const cleanPath = parsed.pathname.replace(/\.git$/i, '').replace(/^\/+/, '');
-    if (!cleanPath || !parsed.hostname) {
-      return null;
-    }
-    return normalizeRemoteWebUrl(parsed.hostname, cleanPath);
+    return cleanPath && parsed.hostname ? normalizeRemoteWebUrl(parsed.hostname, cleanPath) : null;
   }
 
   if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-    const cleanPath = parsed.pathname.replace(/\.git$/i, '');
-    return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\.git$/i, '')}`;
   }
 
   return null;
@@ -85,10 +76,8 @@ export function detectGitProvider(remoteOrWebUrl) {
   if (!remoteOrWebUrl || typeof remoteOrWebUrl !== 'string') {
     return null;
   }
-
-  const webUrl = /^https?:\/\//i.test(remoteOrWebUrl.trim())
-    ? remoteOrWebUrl.trim()
-    : parseGitRemoteToWebUrl(remoteOrWebUrl);
+  const trimmed = remoteOrWebUrl.trim();
+  const webUrl = /^https?:\/\//i.test(trimmed) ? trimmed : parseGitRemoteToWebUrl(trimmed);
   if (!webUrl) {
     return null;
   }
@@ -99,7 +88,6 @@ export function detectGitProvider(remoteOrWebUrl) {
   } catch {
     return null;
   }
-
   if (!host) {
     return null;
   }
@@ -107,93 +95,39 @@ export function detectGitProvider(remoteOrWebUrl) {
   const labels = host.split('.');
   const firstLabel = labels.length >= 2 ? labels[0] : '';
 
-  if (host === 'github.com' || host.endsWith('.github.com') || firstLabel === 'github') {
-    return 'github';
+  for (const spec of GIT_PROVIDER_SPECS) {
+    if (
+      spec.domains.some((d) => host === d || host.endsWith(`.${d}`)) ||
+      (spec.labelPrefix && firstLabel === spec.labelPrefix)
+    ) {
+      return spec.id;
+    }
   }
-  if (host === 'gitlab.com' || host.endsWith('.gitlab.com') || firstLabel === 'gitlab') {
-    return 'gitlab';
-  }
-  if (host === 'bitbucket.org' || host.endsWith('.bitbucket.org') || firstLabel === 'bitbucket') {
-    return 'bitbucket';
-  }
-  if (host === 'codeberg.org' || host.endsWith('.codeberg.org')) {
-    return 'codeberg';
-  }
-  if (host === 'forgejo.org' || host.endsWith('.forgejo.org') || firstLabel === 'forgejo') {
-    return 'forgejo';
-  }
-  if (
-    host === 'gitea.com' ||
-    host.endsWith('.gitea.com') ||
-    host === 'gitea.io' ||
-    host.endsWith('.gitea.io') ||
-    firstLabel === 'gitea'
-  ) {
-    return 'gitea';
-  }
-  if (
-    host === 'sr.ht' ||
-    host.endsWith('.sr.ht') ||
-    host === 'sourcehut.org' ||
-    host.endsWith('.sourcehut.org')
-  ) {
-    return 'sourcehut';
-  }
-  if (
-    host === 'tangled.sh' ||
-    host.endsWith('.tangled.sh') ||
-    host === 'tangled.org' ||
-    host.endsWith('.tangled.org')
-  ) {
-    return 'tangled';
-  }
-
   return null;
 }
 
+async function gitOut(dirPath, args) {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', dirPath, ...args], {
+      encoding: 'utf8',
+      timeout: 1500,
+    });
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getGitInfo(dirPath) {
-  if (!dirPath) {
-    return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null, provider: null };
+  const empty = { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null, provider: null };
+  if (!dirPath || await gitOut(dirPath, ['rev-parse', '--is-inside-work-tree']) !== 'true') {
+    return empty;
   }
 
-  try {
-    const { stdout: inside } = await execFileAsync(
-      'git',
-      ['-C', dirPath, 'rev-parse', '--is-inside-work-tree'],
-      { encoding: 'utf8', timeout: 1500 },
-    );
-    if (inside.trim() !== 'true') {
-      return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null, provider: null };
-    }
-  } catch {
-    return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null, provider: null };
-  }
-
-  let branch = null;
-  let remoteUrl = null;
-
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', dirPath, 'rev-parse', '--abbrev-ref', 'HEAD'],
-      { encoding: 'utf8', timeout: 1500 },
-    );
-    branch = stdout.trim() || null;
-  } catch {
-    branch = null;
-  }
-
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', dirPath, 'remote', 'get-url', 'origin'],
-      { encoding: 'utf8', timeout: 1500 },
-    );
-    remoteUrl = stdout.trim() || null;
-  } catch {
-    remoteUrl = null;
-  }
-
+  const [branch, remoteUrl] = await Promise.all([
+    gitOut(dirPath, ['rev-parse', '--abbrev-ref', 'HEAD']),
+    gitOut(dirPath, ['remote', 'get-url', 'origin']),
+  ]);
   const repoWebUrl = parseGitRemoteToWebUrl(remoteUrl);
   return {
     isGit: true,
@@ -236,43 +170,28 @@ function tcpConnect(host, port, timeoutMs) {
   return new Promise((resolvePromise, rejectPromise) => {
     const socket = net.createConnection({ host, port });
     let settled = false;
-
     const finish = (err) => {
       if (settled) {
         return;
       }
       settled = true;
       socket.destroy();
-      if (err) {
-        rejectPromise(err);
-      } else {
-        resolvePromise(true);
-      }
+      err ? rejectPromise(err) : resolvePromise(true);
     };
-
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => finish(null));
     socket.once('timeout', () => finish(new Error('timeout')));
-    socket.once('error', (err) => finish(err));
+    socket.once('error', finish);
   });
 }
 
 export async function classifyProject(projectPath, detected, selfRoot = SELF_ROOT, tld = DEFAULT_TLD) {
   if (resolve(projectPath) === resolve(selfRoot)) {
-    return {
-      kind: 'dashboard',
-      kindLabel: 'Dashboard',
-      webLinkable: false,
-      builtinUrl: `https://vhost.${tld}`,
-    };
+    return { kind: 'dashboard', kindLabel: 'Dashboard', webLinkable: false, builtinUrl: `https://vhost.${tld}` };
   }
 
-  if (WEB_FRAMEWORK_NAMES.has(detected.driver.replace(/-(?:static|service|ssr)$/, ''))) {
-    return {
-      kind: 'web',
-      kindLabel: prettyDriver(detected.driver),
-      webLinkable: true,
-    };
+  if (WEB_FRAMEWORK_NAMES.has(detected.driver.replace(/-(?:static|service)$/, ''))) {
+    return { kind: 'web', kindLabel: prettyDriver(detected.driver), webLinkable: true };
   }
 
   let rootEntries = [];
@@ -284,76 +203,37 @@ export async function classifyProject(projectPath, detected, selfRoot = SELF_ROO
   const names = new Set(rootEntries);
 
   if (rootEntries.some((name) => name.endsWith('.user.js'))) {
-    return {
-      kind: 'userscript',
-      kindLabel: 'Userscript',
-      webLinkable: false,
-    };
+    return { kind: 'userscript', kindLabel: 'Userscript', webLinkable: false };
   }
 
-  const hasWxtConfig = ['wxt.config.ts', 'wxt.config.js', 'wxt.config.mjs'].some((f) => names.has(f));
-  if (hasWxtConfig || (names.has('manifest.json') && await isExtensionManifest(join(projectPath, 'manifest.json')))) {
-    return {
-      kind: 'extension',
-      kindLabel: 'Extension',
-      webLinkable: false,
-    };
+  const hasWxt = ['wxt.config.ts', 'wxt.config.js', 'wxt.config.mjs'].some((f) => names.has(f));
+  if (hasWxt || (names.has('manifest.json') && await hasJsonField(join(projectPath, 'manifest.json'), 'manifest_version'))) {
+    return { kind: 'extension', kindLabel: 'Extension', webLinkable: false };
+  }
+
+  if (['build.gradle.kts', 'build.gradle', 'settings.gradle.kts', 'AndroidManifest.xml'].some((f) => names.has(f))) {
+    return { kind: 'android', kindLabel: 'Android', webLinkable: false };
   }
 
   if (
-    names.has('build.gradle.kts') ||
-    names.has('build.gradle') ||
-    names.has('settings.gradle.kts') ||
-    names.has('AndroidManifest.xml')
-  ) {
-    return {
-      kind: 'android',
-      kindLabel: 'Android',
-      webLinkable: false,
-    };
-  }
-
-  const hasStaticIndex =
     names.has('index.html') ||
     await exists(join(projectPath, 'public', 'index.html')) ||
-    await exists(join(projectPath, 'dist', 'index.html'));
-
-  if (hasStaticIndex) {
-    return {
-      kind: 'web',
-      kindLabel: 'Static Site',
-      webLinkable: true,
-    };
+    await exists(join(projectPath, 'dist', 'index.html'))
+  ) {
+    return { kind: 'web', kindLabel: 'Static Site', webLinkable: true };
   }
 
-  if (names.has('package.json') && await hasPackageBin(join(projectPath, 'package.json'))) {
-    return {
-      kind: 'cli',
-      kindLabel: 'CLI Tool',
-      webLinkable: false,
-    };
+  if (names.has('package.json') && await hasJsonField(join(projectPath, 'package.json'), 'bin')) {
+    return { kind: 'cli', kindLabel: 'CLI Tool', webLinkable: false };
   }
 
-  return {
-    kind: 'repo',
-    kindLabel: 'Project',
-    webLinkable: false,
-  };
+  return { kind: 'repo', kindLabel: 'Project', webLinkable: false };
 }
 
-async function isExtensionManifest(manifestPath) {
+async function hasJsonField(filePath, field) {
   try {
-    const parsed = JSON.parse(await readFile(manifestPath, 'utf8'));
-    return parsed && typeof parsed === 'object' && 'manifest_version' in parsed;
-  } catch {
-    return false;
-  }
-}
-
-async function hasPackageBin(pkgPath) {
-  try {
-    const parsed = JSON.parse(await readFile(pkgPath, 'utf8'));
-    return Boolean(parsed?.bin);
+    const parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    return Boolean(parsed && typeof parsed === 'object' && parsed[field]);
   } catch {
     return false;
   }
@@ -366,7 +246,7 @@ export async function scanProjects({
   tld = DEFAULT_TLD,
 } = {}) {
   const seen = new Set();
-  const projects = [];
+  const candidates = [];
 
   for (const scanDir of scanDirs) {
     const resolvedBase = resolve(scanDir);
@@ -386,61 +266,57 @@ export async function scanProjects({
         continue;
       }
       seen.add(projectPath);
-
-      try {
-        const info = await stat(projectPath);
-        if (!info.isDirectory()) {
-          continue;
-        }
-      } catch {
-        continue;
-      }
-
-      const detected = await resolveTarget(projectPath).catch(() => ({
-        driver: 'static',
-        mode: 'static',
-        documentRoot: projectPath,
-      }));
-
-      const [git, classification, live, favicon] = await Promise.all([
-        getGitInfo(projectPath),
-        classifyProject(projectPath, detected, selfRoot, tld),
-        detected.mode === 'proxy' ? probeUpstream(detected.upstream) : Promise.resolve(null),
-        findProjectFavicon(projectPath),
-      ]);
-
-      const matchingSites = linkedSites.filter(
-        (site) =>
-          (site.projectRoot && resolve(site.projectRoot) === projectPath) ||
-          (site.documentRoot && resolve(site.documentRoot) === projectPath),
-      );
-
-      const faviconUrl = classification.kind === 'dashboard'
-        ? '/favicon.svg'
-        : buildFaviconUrl(projectPath, favicon);
-
-      projects.push({
-        name: entry.name,
-        path: projectPath,
-        scanRoot: resolvedBase,
-        driver: detected.driver,
-        mode: detected.mode,
-        ...classification,
-        faviconUrl,
-        ...(detected.upstream ? { upstream: detected.upstream } : {}),
-        ...(detected.documentRoot ? { documentRoot: detected.documentRoot } : {}),
-        ...(detected.serviceEntry ? { serviceEntry: detected.serviceEntry } : {}),
-        ...(detected.serviceNodeArgs?.length ? { serviceNodeArgs: detected.serviceNodeArgs } : {}),
-        ...(detected.serviceArgs?.length ? { serviceArgs: detected.serviceArgs } : {}),
-        ...(live ? { live } : {}),
-        git,
-        linkedServerNames: matchingSites.map((site) => site.serverName),
-        linked: matchingSites.length > 0,
-      });
+      candidates.push({ name: entry.name, projectPath, scanRoot: resolvedBase });
     }
   }
 
+  const projects = (await Promise.all(candidates.map(async ({ name, projectPath, scanRoot }) => {
+    try {
+      if (!(await stat(projectPath)).isDirectory()) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+
+    const detected = await resolveTarget(projectPath).catch(() => ({
+      driver: 'static',
+      mode: 'static',
+      documentRoot: projectPath,
+    }));
+
+    const [git, classification, live, favicon] = await Promise.all([
+      getGitInfo(projectPath),
+      classifyProject(projectPath, detected, selfRoot, tld),
+      detected.mode === 'proxy' ? probeUpstream(detected.upstream) : Promise.resolve(null),
+      findProjectFavicon(projectPath),
+    ]);
+
+    const matchingSites = linkedSites.filter(
+      (site) =>
+        (site.projectRoot && resolve(site.projectRoot) === projectPath) ||
+        (site.documentRoot && resolve(site.documentRoot) === projectPath),
+    );
+
+    return {
+      name,
+      path: projectPath,
+      scanRoot,
+      driver: detected.driver,
+      mode: detected.mode,
+      ...classification,
+      faviconUrl: classification.kind === 'dashboard' ? '/favicon.svg' : buildFaviconUrl(projectPath, favicon),
+      ...(detected.upstream ? { upstream: detected.upstream } : {}),
+      ...(detected.documentRoot ? { documentRoot: detected.documentRoot } : {}),
+      ...(detected.serviceEntry ? { serviceEntry: detected.serviceEntry } : {}),
+      ...(detected.serviceNodeArgs?.length ? { serviceNodeArgs: detected.serviceNodeArgs } : {}),
+      ...(detected.serviceArgs?.length ? { serviceArgs: detected.serviceArgs } : {}),
+      ...(live ? { live } : {}),
+      git,
+      linkedServerNames: matchingSites.map((site) => site.serverName),
+      linked: matchingSites.length > 0,
+    };
+  }))).filter(Boolean);
+
   return projects.sort((a, b) => a.name.localeCompare(b.name));
 }
-
-export { buildFaviconUrl, findProjectFavicon };

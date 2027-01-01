@@ -271,87 +271,27 @@ test('findProjectFavicon discovers icons from manifests, HTML links, and directo
   }
 });
 
-test('findProjectFavicon renders Android adaptive launcher XML icons to SVG', async () => {
+test('findProjectFavicon discovers Android raster mipmap launcher icons and falls back cleanly when XML-only', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vhost-android-icon-'));
   try {
-    const resDir = join(root, 'app', 'src', 'main', 'res');
+    const rasterApp = join(root, 'raster-app');
+    const xmlOnlyApp = join(root, 'xml-only-app');
     await Promise.all([
-      mkdir(join(resDir, 'mipmap-anydpi-v26'), { recursive: true }),
-      mkdir(join(resDir, 'drawable'), { recursive: true }),
+      mkdir(join(rasterApp, 'app', 'src', 'main', 'res', 'mipmap-xxxhdpi'), { recursive: true }),
+      mkdir(join(xmlOnlyApp, 'app', 'src', 'main', 'res', 'mipmap-anydpi-v26'), { recursive: true }),
     ]);
     await Promise.all([
-      writeFile(
-        join(resDir, 'mipmap-anydpi-v26', 'ic_launcher.xml'),
-        `<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-          <background android:drawable="@drawable/ic_launcher_background" />
-          <foreground android:drawable="@drawable/ic_launcher_foreground" />
-        </adaptive-icon>`,
-      ),
-      writeFile(
-        join(resDir, 'drawable', 'ic_launcher_background.xml'),
-        `<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:viewportWidth="108" android:viewportHeight="108">
-          <path android:pathData="M0,0h108v108h-108z">
-            <aapt:attr name="android:fillColor">
-              <gradient android:type="radial" android:centerX="54" android:centerY="52" android:gradientRadius="62">
-                <item android:color="#283552" android:offset="0.0" />
-                <item android:color="#141B2B" android:offset="1.0" />
-              </gradient>
-            </aapt:attr>
-          </path>
-        </vector>`,
-      ),
-      writeFile(
-        join(resDir, 'drawable', 'ic_launcher_foreground.xml'),
-        `<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:viewportWidth="108" android:viewportHeight="108">
-          <path android:fillColor="#00000000" android:strokeColor="#F8F3EA" android:strokeWidth="4.6" android:pathData="M54,35.5A20.5,20.5 0 1,0 54,76.5Z" />
-          <path android:pathData="M45,45h18v18h-18z">
-            <aapt:attr name="android:fillColor">
-              <gradient android:type="linear" android:startX="45" android:startY="45" android:endX="63" android:endY="63">
-                <item android:color="#FFC764" android:offset="0.0" />
-                <item android:color="#F29124" android:offset="1.0" />
-              </gradient>
-            </aapt:attr>
-          </path>
-        </vector>`,
-      ),
+      writeFile(join(rasterApp, 'app', 'src', 'main', 'res', 'mipmap-xxxhdpi', 'ic_launcher_round.webp'), 'webp'),
+      writeFile(join(xmlOnlyApp, 'app', 'src', 'main', 'res', 'mipmap-anydpi-v26', 'ic_launcher.xml'), '<adaptive-icon/>'),
     ]);
 
-    const result = await findProjectFavicon(root);
-    assert.match(result?.contentType ?? '', /^image\/svg\+xml/);
-    assert.match(result?.svgBody ?? '', /viewBox="18 18 72 72"/);
-    assert.match(result?.svgBody ?? '', /<radialGradient/);
-    assert.match(result?.svgBody ?? '', /<linearGradient/);
-    assert.match(result?.svgBody ?? '', /<path /);
+    const raster = await findProjectFavicon(rasterApp);
+    assert.equal(raster?.path, join(rasterApp, 'app', 'src', 'main', 'res', 'mipmap-xxxhdpi', 'ic_launcher_round.webp'));
+    assert.equal(raster?.contentType, 'image/webp');
+    assert.equal(await findProjectFavicon(xmlOnlyApp), null);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
-
-test('convertAndroidVectorXml ignores XML comments and preserves group transforms', async () => {
-  const { convertAndroidVectorXml } = await import('../src/android-icon.js');
-  const converted = convertAndroidVectorXml(`
-    <vector xmlns:android="http://schemas.android.com/apk/res/android" android:viewportWidth="108" android:viewportHeight="108">
-      <!-- <path android:fillColor="#FF0000" android:pathData="M0,0L10,10" /> -->
-      <group android:translateX="10" android:translateY="5" android:scaleX="0.8" android:scaleY="0.8">
-        <path android:fillColor="#00FF00" android:pathData="M1,1h20v20h-20z" />
-      </group>
-    </vector>
-  `, 'fg');
-
-  assert.doesNotMatch(converted?.body ?? '', /#FF0000/);
-  assert.match(converted?.body ?? '', /<g transform="translate\(10 5\) scale\(0\.8 0\.8\)">/);
-  assert.match(converted?.body ?? '', /fill="#00FF00"/);
-
-  const nested = convertAndroidVectorXml(`
-    <vector xmlns:android="http://schemas.android.com/apk/res/android" android:viewportWidth="108" android:viewportHeight="108">
-      <group android:translateX="4">
-        <group android:scaleX="0.5" android:scaleY="0.5">
-          <path android:fillColor="#0000FF" android:pathData="M0,0h10v10h-10z" />
-        </group>
-      </group>
-    </vector>
-  `, 'fg');
-  assert.equal(nested?.body, '<g transform="translate(4 0)"><g transform="scale(0.5 0.5)"><path d="M0,0h10v10h-10z" fill="#0000FF"/></g></g>');
 });
 
 test('probeUpstream handles invalid or offline upstreams gracefully', async () => {

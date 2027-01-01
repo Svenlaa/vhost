@@ -43,9 +43,7 @@ export function renderVhostBlock(site) {
     ...(site.projectRoot ? { projectRoot: site.projectRoot } : {}),
     driver: site.driver,
     mode: site.mode,
-    ...(site.mode === 'static'
-      ? { documentRoot: site.documentRoot }
-      : { upstream: site.upstream }),
+    ...(site.mode === 'static' ? { documentRoot: site.documentRoot } : { upstream: site.upstream }),
     ...(site.mode === 'service'
       ? {
         serviceEntry: site.serviceEntry,
@@ -58,11 +56,8 @@ export function renderVhostBlock(site) {
     ...(isUpstreamMode ? { preserveHost: Boolean(site.preserveHost) } : {}),
   };
 
-  const directives = isUpstreamMode
-    ? renderProxyDirectives(site)
-    : renderStaticDirectives(site);
+  const directives = isUpstreamMode ? renderProxyDirectives(site) : renderStaticDirectives(site);
   const indented = directives.split('\n').map((line) => `    ${line}`).join('\n');
-
   const lines = [`# vhost:meta ${JSON.stringify(meta)}`];
 
   if (site.ssl) {
@@ -77,11 +72,7 @@ export function renderVhostBlock(site) {
       '}',
     );
   } else {
-    lines.push(
-      `http://${site.serverName} {`,
-      indented,
-      '}',
-    );
+    lines.push(`http://${site.serverName} {`, indented, '}');
   }
 
   return lines.join('\n');
@@ -112,10 +103,9 @@ function renderStaticDirectives(site) {
 function renderProxyDirectives(site) {
   const parsed = new URL(site.upstream);
   const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
-  const isLocalhost = parsed.hostname === 'localhost';
   const subdirectives = [];
 
-  if (isLocalhost) {
+  if (parsed.hostname === 'localhost') {
     subdirectives.push(
       'lb_policy first',
       'lb_try_duration 1s',
@@ -129,20 +119,15 @@ function renderProxyDirectives(site) {
     if (parsed.protocol === 'https:') {
       subdirectives.push('transport http {\n        tls\n        tls_insecure_skip_verify\n    }');
     }
-    const body = subdirectives.map((line) => `    ${line}`).join('\n');
-    return `reverse_proxy 127.0.0.1:${port} [::1]:${port} {\n${body}\n}`;
+    return `reverse_proxy 127.0.0.1:${port} [::1]:${port} {\n${subdirectives.map((line) => `    ${line}`).join('\n')}\n}`;
   }
 
   if (!site.preserveHost) {
     subdirectives.push('header_up Host {upstream_hostport}');
   }
-
-  if (subdirectives.length === 0) {
-    return `reverse_proxy ${site.upstream}`;
-  }
-
-  const body = subdirectives.map((line) => `    ${line}`).join('\n');
-  return `reverse_proxy ${site.upstream} {\n${body}\n}`;
+  return subdirectives.length === 0
+    ? `reverse_proxy ${site.upstream}`
+    : `reverse_proxy ${site.upstream} {\n${subdirectives.map((line) => `    ${line}`).join('\n')}\n}`;
 }
 
 function escapeCaddyString(value) {
@@ -155,15 +140,11 @@ function escapeCaddyString(value) {
 }
 
 export function upsertManagedBlock(content, id, block) {
-  const start = `# ${ACTIVE_MARKER}:start ${id}`;
-  const end = `# ${ACTIVE_MARKER}:end ${id}`;
-  const managed = `${start}\n${block}\n${end}`;
+  const managed = `# ${ACTIVE_MARKER}:start ${id}\n${block}\n# ${ACTIVE_MARKER}:end ${id}`;
   const pattern = managedBlockPattern(id);
-
   if (pattern.test(content)) {
     return content.replace(pattern, () => managed);
   }
-
   const prefix = content.trimEnd();
   return `${prefix}${prefix ? '\n\n' : ''}${managed}\n`;
 }
@@ -181,57 +162,40 @@ export function parseManagedSites(content) {
   const pattern = new RegExp(`# ${ACTIVE_MARKER}:start ([^\\n]+)\\n([\\s\\S]*?)\\n# ${ACTIVE_MARKER}:end \\1`, 'g');
   const sites = [];
 
-  for (const match of content.matchAll(pattern)) {
-    const [, serverName, body] = match;
+  for (const [, serverName, body] of content.matchAll(pattern)) {
     const metaMatch = body.match(/^# vhost:meta (.+)$/m);
-    if (metaMatch) {
-      try {
-        const meta = JSON.parse(metaMatch[1]);
-        const rawMode = meta.mode ?? (meta.upstream ? 'proxy' : 'static');
-        const mode = rawMode === 'ssr' ? 'service' : rawMode;
-        const rawDriver = meta.driver ?? 'unknown';
-        const driver = rawDriver === 'ssr'
-          ? 'service'
-          : rawDriver.replace(/-ssr$/, '-service');
-        const serviceEntry = meta.serviceEntry ?? meta.ssrEntry;
-        const serviceNodeArgs = meta.serviceNodeArgs ?? meta.ssrNodeArgs;
-        const serviceArgs = meta.serviceArgs ?? meta.ssrArgs;
-        const serviceUnit = meta.serviceUnit ?? meta.ssrUnit;
-        sites.push({
-          serverName: meta.serverName ?? serverName,
-          projectRoot: meta.projectRoot,
-          driver,
-          mode,
-          ...(meta.documentRoot ? { documentRoot: meta.documentRoot } : {}),
-          ...(meta.upstream ? { upstream: meta.upstream } : {}),
-          ...(serviceEntry ? { serviceEntry } : {}),
-          ...(Array.isArray(serviceNodeArgs) && serviceNodeArgs.length ? { serviceNodeArgs } : {}),
-          ...(Array.isArray(serviceArgs) && serviceArgs.length ? { serviceArgs } : {}),
-          ...(serviceUnit ? { serviceUnit } : {}),
-          ssl: Boolean(meta.ssl),
-          ...(mode === 'proxy' || mode === 'service' ? { preserveHost: Boolean(meta.preserveHost) } : {}),
-        });
-        continue;
-      } catch {
-        // Fall through to best-effort parsing below.
-      }
+    if (!metaMatch) {
+      continue;
     }
+    try {
+      const meta = JSON.parse(metaMatch[1]);
+      // Normalize legacy ssr metadata written before the service rename.
+      const rawMode = meta.mode ?? (meta.upstream ? 'proxy' : 'static');
+      const mode = rawMode === 'ssr' ? 'service' : rawMode;
+      const rawDriver = meta.driver ?? 'unknown';
+      const driver = rawDriver === 'ssr' ? 'service' : rawDriver.replace(/-ssr$/, '-service');
+      const serviceEntry = meta.serviceEntry ?? meta.ssrEntry;
+      const serviceNodeArgs = meta.serviceNodeArgs ?? meta.ssrNodeArgs;
+      const serviceArgs = meta.serviceArgs ?? meta.ssrArgs;
+      const serviceUnit = meta.serviceUnit ?? meta.ssrUnit;
 
-    const ssl = /^https:\/\//m.test(body);
-    const rootMatch = body.match(/root\s+\*\s+"([^"]+)"/);
-    const proxyMatch = body.match(/reverse_proxy\s+(\S+)/);
-    const rawUpstream = proxyMatch ? proxyMatch[1] : null;
-    const upstream = rawUpstream && !/^https?:\/\//i.test(rawUpstream)
-      ? `http://${rawUpstream}`
-      : rawUpstream;
-    sites.push({
-      serverName,
-      driver: 'unknown',
-      mode: upstream ? 'proxy' : 'static',
-      ...(rootMatch ? { documentRoot: rootMatch[1] } : {}),
-      ...(upstream ? { upstream } : {}),
-      ssl,
-    });
+      sites.push({
+        serverName: meta.serverName ?? serverName,
+        projectRoot: meta.projectRoot,
+        driver,
+        mode,
+        ...(meta.documentRoot ? { documentRoot: meta.documentRoot } : {}),
+        ...(meta.upstream ? { upstream: meta.upstream } : {}),
+        ...(serviceEntry ? { serviceEntry } : {}),
+        ...(Array.isArray(serviceNodeArgs) && serviceNodeArgs.length ? { serviceNodeArgs } : {}),
+        ...(Array.isArray(serviceArgs) && serviceArgs.length ? { serviceArgs } : {}),
+        ...(serviceUnit ? { serviceUnit } : {}),
+        ssl: Boolean(meta.ssl),
+        ...(mode === 'proxy' || mode === 'service' ? { preserveHost: Boolean(meta.preserveHost) } : {}),
+      });
+    } catch {
+      continue;
+    }
   }
 
   return sites.sort((a, b) => a.serverName.localeCompare(b.serverName));

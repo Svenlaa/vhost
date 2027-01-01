@@ -1,116 +1,30 @@
 :root {
-  /* Official Catppuccin Latte (light) & Mocha (dark) palette */
-  --ctp-crust-light: #dce0e8;
-  --ctp-crust-dark: #11111b;
-  --ctp-mantle-light: #e6e9ef;
-  --ctp-mantle-dark: #181825;
-  --ctp-base-light: #eff1f5;
-  --ctp-base-dark: #1e1e2e;
-  --ctp-surface0-light: #ccd0da;
-  --ctp-surface0-dark: #313244;
-  --ctp-surface1-light: #bcc0cc;
-  --ctp-surface1-dark: #45475a;
-  --ctp-overlay0-light: #9ca0b0;
-  --ctp-overlay0-dark: #6c7086;
-  --ctp-subtext0-light: #6c6f85;
-  --ctp-subtext0-dark: #a6adc8;
-  --ctp-text-light: #4c4f69;
-  --ctp-text-dark: #cdd6f4;
-
-  --ctp-mauve-light: #8839ef;
-  --ctp-mauve-dark: #cba6f7;
-  --ctp-blue-light: #1e66f5;
-  --ctp-blue-dark: #89b4fa;
-  --ctp-sapphire-light: #209fb5;
-  --ctp-sapphire-dark: #74c7ec;
-  --ctp-teal-light: #179299;
-  --ctp-teal-dark: #94e2d5;
-  --ctp-green-light: #40a02b;
-  --ctp-green-dark: #a6e3a1;
-  --ctp-peach-light: #fe640b;
-  --ctp-peach-dark: #fab387;
-  --ctp-yellow-light: #df8e1d;
-  --ctp-yellow-dark: #f9e2af;
-  --ctp-pink-light: #ea76cb;
-  --ctp-pink-dark: #f5c2e7;
-  --ctp-red-light: #d20f39;
-  --ctp-red-dark: #f38ba8;
-
-  --crust: var(--ctp-crust-light);
-  --mantle: var(--ctp-mantle-light);
-  --base: var(--ctp-base-light);
-  --surface0: var(--ctp-surface0-light);
-  --surface1: var(--ctp-surface1-light);
-  --overlay0: var(--ctp-overlay0-light);
-  --subtext0: var(--ctp-subtext0-light);
-  --text: var(--ctp-text-light);
-
-  --mauve: var(--ctp-mauve-light);
-  --blue: var(--ctp-blue-light);
-  --sapphire: var(--ctp-sapphire-light);
-  --teal: var(--ctp-teal-light);
-  --green: var(--ctp-green-light);
-  --peach: var(--ctp-peach-light);
-  --yellow: var(--ctp-yellow-light);
-  --pink: var(--ctp-pink-light);
-  --red: var(--ctp-red-light);
-
-  --on-accent: #eff1f5;
-
-  @media (prefers-color-scheme: dark) {
-    --crust: var(--ctp-crust-dark);
-    --mantle: var(--ctp-mantle-dark);
-    --base: var(--ctp-base-dark);
-    --surface0: var(--ctp-surface0-dark);
-    --surface1: var(--ctp-surface1-dark);
-    --overlay0: var(--ctp-overlay0-dark);
-    --subtext0: var(--ctp-subtext0-dark);
-    --text: var(--ctp-text-dark);
-
-    --mauve: var(--ctp-mauve-dark);
-    --blue: var(--ctp-blue-dark);
-    --sapphire: var(--ctp-sapphire-dark);
-    --teal: var(--ctp-teal-dark);
-    --green: var(--ctp-green-dark);
-    --peach: var(--ctp-peach-dark);
-    --yellow: var(--ctp-yellow-dark);
-    --pink: var(--ctp-pink-dark);
-    --red: var(--ctp-red-dark);
-
-    --on-accent: #11111b;
-  }
-
-  @supports (color: light-dark(white, black)) {
-    --crust: light-dark(var(--ctp-crust-light), var(--ctp-crust-dark));
-    --mantle: light-dark(var(--ctp-mantle-light), var(--ctp-mantle-dark));
-    --base: light-dark(var(--ctp-base-light), var(--ctp-base-dark));
-    --surface0: light-dark(var(--ctp-surface0-light), var(--ctp-surface0-dark));
-    --surface1: light-dark(var(--ctp-surface1-light), var(--ctp-surface1-dark));
-    --overlay0: light-dark(var(--ctp-overlay0-light), var(--ctp-overlay0-dark));
-    --subtext0: light-dark(var(--ctp-subtext0-light), var(--ctp-subtext0-dark));
-    --text: light-dark(var(--ctp-text-light), var(--ctp-text-dark));
-
-    --mauve: light-dark(var(--ctp-mauve-light), var(--ctp-mauve-dark));
-    --blue: light-dark(var(--ctp-blue-light), var(--ctp-blue-dark));
-    --sapphire: light-dark(var(--ctp-sapphire-light), var(--ctp-sapphire-dark));
-    --teal: light-dark(var(--ctp-teal-light), var(--ctp-teal-dark));
-    --green: light-dark(var(--ctp-green-light), var(--ctp-green-dark));
-    --peach: light-dark(var(--ctp-peach-light), var(--ctp-peach-dark));
-    --yellow: light-dark(var(--ctp-yellow-light), var(--ctp-yellow-dark));
-    --pink: light-dark(var(--ctp-pink-light), var(--ctp-pink-dark));
-    --red: light-dark(var(--ctp-red-light), var(--ctp-red-dark));
-
-    --on-accent: light-dark(#eff1f5, #11111b);
-  }
-
+  /* Catppuccin Latte (light) & Mocha (dark) via Baseline Widely Available light-dark() */
   color-scheme: light dark;
+  --crust: light-dark(#dce0e8, #11111b);
+  --mantle: light-dark(#e6e9ef, #181825);
+  --base: light-dark(#eff1f5, #1e1e2e);
+  --surface0: light-dark(#ccd0da, #313244);
+  --surface1: light-dark(#bcc0cc, #45475a);
+  --overlay0: light-dark(#9ca0b0, #6c7086);
+  --subtext0: light-dark(#6c6f85, #a6adc8);
+  --text: light-dark(#4c4f69, #cdd6f4);
+  --mauve: light-dark(#8839ef, #cba6f7);
+  --blue: light-dark(#1e66f5, #89b4fa);
+  --sapphire: light-dark(#209fb5, #74c7ec);
+  --teal: light-dark(#179299, #94e2d5);
+  --green: light-dark(#40a02b, #a6e3a1);
+  --peach: light-dark(#fe640b, #fab387);
+  --yellow: light-dark(#df8e1d, #f9e2af);
+  --pink: light-dark(#ea76cb, #f5c2e7);
+  --red: light-dark(#d20f39, #f38ba8);
+  --on-accent: light-dark(#eff1f5, #11111b);
+
   accent-color: var(--mauve);
   scrollbar-color: var(--surface1) var(--mantle);
 }
 
-*,
-*::before,
-*::after {
+*, *::before, *::after {
   box-sizing: border-box;
 }
 
@@ -125,9 +39,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-code,
-kbd,
-.mono {
+code, kbd, .mono {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -154,14 +66,12 @@ kbd,
   border: 0;
 }
 
-/* Single centered calm shell */
 .shell {
   max-width: 880px;
   margin: 0 auto;
   padding: 1.75rem 1.5rem 4rem;
 }
 
-/* Quiet top header */
 .topbar {
   display: flex;
   align-items: center;
@@ -244,7 +154,6 @@ kbd,
 .status-dot.is-warn { background: var(--yellow); }
 .status-dot.is-err { background: var(--red); }
 
-/* Setup banner (hidden when healthy) */
 .setup-banner {
   display: flex;
   align-items: center;
@@ -257,7 +166,7 @@ kbd,
   border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent);
 }
 
-.setup-banner[hidden] {
+.setup-banner[hidden], .section[hidden], .panel-list:empty {
   display: none;
 }
 
@@ -277,7 +186,7 @@ kbd,
   border: 1px solid var(--surface0);
 }
 
-/* Hero Command Search */
+/* Search */
 .command-area {
   margin-bottom: 2.25rem;
 }
@@ -357,13 +266,9 @@ kbd,
   gap: 0.25rem;
 }
 
-/* Purpose-driven sections */
+/* Sections & rows */
 .section {
   margin-bottom: 2.15rem;
-}
-
-.section[hidden] {
-  display: none;
 }
 
 .section-head {
@@ -394,10 +299,6 @@ kbd,
   border: 1px solid var(--surface0);
   border-radius: 14px;
   overflow: hidden;
-}
-
-.panel-list:empty {
-  display: none;
 }
 
 .list-row {
@@ -497,19 +398,12 @@ kbd,
   border-radius: 6px;
 }
 
-.tone-nuxt { --icon-tint: var(--green); }
-.tone-astro { --icon-tint: var(--peach); }
-.tone-vite,
-.tone-next,
-.tone-sveltekit { --icon-tint: var(--sapphire); }
-.tone-hono { --icon-tint: var(--peach); }
-.tone-express { --icon-tint: var(--blue); }
-.tone-fastify { --icon-tint: var(--teal); }
-.tone-koa { --icon-tint: var(--sapphire); }
-.tone-proxy { --icon-tint: var(--blue); }
-.tone-static { --icon-tint: var(--teal); }
+.tone-nuxt, .tone-android { --icon-tint: var(--green); }
+.tone-astro, .tone-hono { --icon-tint: var(--peach); }
+.tone-vite, .tone-next, .tone-sveltekit, .tone-koa { --icon-tint: var(--sapphire); }
+.tone-express, .tone-proxy { --icon-tint: var(--blue); }
+.tone-fastify, .tone-static { --icon-tint: var(--teal); }
 .tone-extension { --icon-tint: var(--pink); }
-.tone-android { --icon-tint: var(--green); }
 .tone-userscript { --icon-tint: var(--yellow); }
 .tone-dashboard { --icon-tint: var(--mauve); }
 .tone-repo { --icon-tint: var(--subtext0); }
@@ -550,19 +444,16 @@ kbd,
   transition: opacity 120ms ease, transform 120ms ease;
 }
 
-.row-main-link:hover .row-title,
-.row-main-link:focus-visible .row-title {
+.row-main-link:is(:hover, :focus-visible) .row-title {
   color: var(--mauve);
 }
 
-.row-main-link:hover .row-title .ext-arrow,
-.row-main-link:focus-visible .row-title .ext-arrow {
+.row-main-link:is(:hover, :focus-visible) .row-title .ext-arrow {
   opacity: 1;
   color: var(--mauve);
   transform: translate(1px, -1px);
 }
 
-/* Status & kind pills */
 .live-pill {
   display: inline-flex;
   align-items: center;
@@ -627,7 +518,7 @@ kbd,
   color: var(--overlay0);
 }
 
-/* Readable ghost action pills */
+/* Action buttons */
 .row-actions {
   display: flex;
   align-items: center;
@@ -635,31 +526,40 @@ kbd,
   flex-shrink: 0;
 }
 
-.act-btn {
+.act-btn, .icon-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.32rem;
+  justify-content: center;
   height: 30px;
-  padding: 0 0.55rem;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--subtext0);
   font: inherit;
-  font-size: 0.78rem;
-  font-weight: 550;
   text-decoration: none;
   cursor: pointer;
-  white-space: nowrap;
   transition: background-color 110ms ease, color 110ms ease;
 }
 
-.act-btn .icon {
+.act-btn {
+  gap: 0.32rem;
+  padding: 0 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.act-btn .icon, .btn .icon {
   width: 14px;
   height: 14px;
 }
 
-.act-btn:hover:not(:disabled) {
+.icon-btn {
+  width: 30px;
+  padding: 0;
+}
+
+.act-btn:hover:not(:disabled), .icon-btn:hover:not(:disabled) {
   background: var(--surface0);
   color: var(--text);
 }
@@ -679,7 +579,7 @@ kbd,
   color: var(--peach);
 }
 
-.act-btn:focus-visible {
+.act-btn:focus-visible, .icon-btn:focus-visible {
   outline: 2px solid var(--mauve);
   outline-offset: 1px;
 }
@@ -689,33 +589,6 @@ kbd,
   cursor: not-allowed;
 }
 
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--subtext0);
-  cursor: pointer;
-  text-decoration: none;
-  transition: background-color 110ms ease, color 110ms ease;
-}
-
-.icon-btn:hover:not(:disabled) {
-  background: var(--surface0);
-  color: var(--text);
-}
-
-.icon-btn:focus-visible {
-  outline: 2px solid var(--mauve);
-  outline-offset: 1px;
-}
-
-/* Primary & subtle buttons */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -737,11 +610,6 @@ kbd,
 .btn:focus-visible {
   outline: 2px solid var(--mauve);
   outline-offset: 2px;
-}
-
-.btn .icon {
-  width: 14px;
-  height: 14px;
 }
 
 .btn-primary {
@@ -792,7 +660,6 @@ kbd,
 
 /* Native popover menus */
 .popover-menu {
-  margin: 0;
   padding: 0.35rem;
   min-width: 185px;
   border-radius: 11px;
@@ -800,6 +667,15 @@ kbd,
   background: var(--base);
   color: var(--text);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+@supports (position-area: block-end) {
+  .popover-menu {
+    inset: auto;
+    margin: 6px 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 
 .popover-menu:is(:popover-open, .\:popover-open) {
@@ -837,17 +713,12 @@ kbd,
   color: var(--text);
 }
 
-.menu-item-danger,
-.menu-item-danger .icon {
+.menu-item-danger, .menu-item-danger .icon, .menu-item-danger:hover .icon {
   color: var(--red);
 }
 
 .menu-item-danger:hover {
   background: color-mix(in srgb, var(--red) 14%, transparent);
-}
-
-.menu-item-danger:hover .icon {
-  color: var(--red);
 }
 
 .menu-sep {
@@ -879,8 +750,7 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-.dialog-form,
-.dialog-body {
+.dialog-form, .dialog-body {
   padding: 1.35rem;
   display: flex;
   flex-direction: column;
@@ -912,9 +782,7 @@ dialog::backdrop {
   color: var(--subtext0);
 }
 
-.field input,
-.field select,
-.field textarea {
+.field :is(input, select, textarea) {
   padding: 0.5rem 0.7rem;
   border-radius: 9px;
   border: 1px solid var(--surface0);
@@ -930,9 +798,8 @@ dialog::backdrop {
   line-height: 1.5;
 }
 
-.field input:focus,
-.field select:focus,
-.field textarea:focus {
+.field :is(input, select, textarea):focus,
+.input-suffix:focus-within {
   outline: 2px solid var(--mauve);
   outline-offset: -1px;
   border-color: var(--mauve);
@@ -961,12 +828,6 @@ dialog::backdrop {
   border-radius: 9px;
   background: var(--mantle);
   overflow: hidden;
-}
-
-.input-suffix:focus-within {
-  outline: 2px solid var(--mauve);
-  outline-offset: -1px;
-  border-color: var(--mauve);
 }
 
 .input-suffix input {
@@ -1122,13 +983,7 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .toast,
-  .list-row,
-  .act-btn,
-  .icon-btn,
-  .btn,
-  .search-hero,
-  .row-main-link .ext-arrow {
+  .toast, .list-row, .act-btn, .icon-btn, .btn, .search-hero, .row-main-link .ext-arrow {
     transition: none;
   }
 }

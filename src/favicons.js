@@ -1,6 +1,5 @@
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
-import { dirname, extname, join, relative, resolve } from 'node:path';
-import { findAndroidLauncherIcon } from './android-icon.js';
+import { dirname, extname, join, resolve } from 'node:path';
 import { isInsideDirectory } from './fs-utils.js';
 
 const FAVICON_MIME_TYPES = {
@@ -10,39 +9,15 @@ const FAVICON_MIME_TYPES = {
   '.webp': 'image/webp',
 };
 
-const MANIFEST_FILES = [
-  'manifest.json',
-  'public/manifest.json',
-  'public/site.webmanifest',
-  'site.webmanifest',
-];
-
-const HTML_ENTRY_FILES = [
-  'index.html',
-  'public/index.html',
-  'web/index.html',
-  'src/index.html',
-  'app/index.html',
-  'dist/index.html',
-];
-
-const SCAN_SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.nuxt',
-  '.output',
-  '.next',
-  '.astro',
-  'build',
-  'target',
-  'vendor',
-  '.gradle',
-  '.idea',
-  '.venv',
-  '__pycache__',
-]);
-
-const MAX_ICON_SCAN_DEPTH = 3;
+const MANIFEST_FILES = ['manifest.json', 'public/manifest.json', 'public/site.webmanifest', 'site.webmanifest'];
+const HTML_ENTRY_FILES = ['index.html', 'public/index.html', 'web/index.html', 'src/index.html', 'app/index.html', 'dist/index.html'];
+const FAVICON_DIRS = ['public', 'web', 'static', '', 'app', 'src', 'dist'];
+const FAVICON_NAMES = ['favicon.svg', 'favicon.png', 'favicon.webp', 'favicon.ico'];
+const ICON_NAMES = ['icon.svg', 'icon.png', 'icon.webp', 'app-icon.svg', 'app-icon.png'];
+const ICON_SUBDIRS = ['public/icons', 'public/icon', 'icons', 'icon'];
+const ANDROID_RES_DIRS = ['app/src/main/res', 'src/main/res'];
+const ANDROID_DENSITIES = ['mipmap-xxxhdpi', 'mipmap-xxhdpi', 'mipmap-xhdpi', 'mipmap-hdpi', 'mipmap-mdpi'];
+const ANDROID_ICONS = ['ic_launcher_round.webp', 'ic_launcher_round.png', 'ic_launcher.webp', 'ic_launcher.png'];
 
 export async function findProjectFavicon(dirPath) {
   if (!dirPath) {
@@ -56,47 +31,28 @@ export async function findProjectFavicon(dirPath) {
     return null;
   }
 
-  const fromManifest = await findFaviconFromManifests(resolvedDir);
-  if (fromManifest) {
-    return fromManifest;
-  }
-
-  const fromHtml = await findFaviconFromHtml(resolvedDir);
-  if (fromHtml) {
-    return fromHtml;
-  }
-
-  const fromScan = await findFaviconByScan(resolvedDir);
-  if (fromScan) {
-    return fromScan;
-  }
-
-  return findAndroidLauncherIcon(resolvedDir, resolveSafeImage);
+  return (
+    await findFaviconFromManifests(resolvedDir) ??
+    await findFaviconFromHtml(resolvedDir) ??
+    await findFaviconFromKnownPaths(resolvedDir)
+  );
 }
 
 export function buildFaviconUrl(dirPath, favicon) {
-  if (!dirPath || !favicon) {
-    return null;
-  }
-  return `/api/favicon?path=${encodeURIComponent(dirPath)}`;
+  return dirPath && favicon ? `/api/favicon?path=${encodeURIComponent(dirPath)}` : null;
 }
 
 async function resolveSafeImage(resolvedDir, candidatePath) {
   try {
-    const info = await stat(candidatePath);
-    if (!info.isFile()) {
+    if (!(await stat(candidatePath)).isFile()) {
       return null;
     }
     const realCandidate = await realpath(candidatePath);
     if (!isInsideDirectory(realCandidate, resolvedDir, { allowSame: false })) {
       return null;
     }
-    const ext = extname(realCandidate).toLowerCase();
-    const contentType = FAVICON_MIME_TYPES[ext];
-    if (!contentType) {
-      return null;
-    }
-    return { path: realCandidate, contentType };
+    const contentType = FAVICON_MIME_TYPES[extname(realCandidate).toLowerCase()];
+    return contentType ? { path: realCandidate, contentType } : null;
   } catch {
     return null;
   }
@@ -113,13 +69,7 @@ async function resolveDeclaredIcon(resolvedDir, baseDir, rawHref) {
 
   if (cleaned.startsWith('/')) {
     const rel = cleaned.replace(/^\/+/, '');
-    const roots = [
-      join(resolvedDir, 'public'),
-      join(resolvedDir, 'static'),
-      join(resolvedDir, 'web'),
-      resolvedDir,
-    ];
-    for (const root of roots) {
+    for (const root of [join(resolvedDir, 'public'), join(resolvedDir, 'static'), join(resolvedDir, 'web'), resolvedDir]) {
       const hit = await resolveSafeImage(resolvedDir, join(root, rel));
       if (hit) {
         return hit;
@@ -142,10 +92,18 @@ function parseLargestSize(value) {
   for (const match of value.matchAll(/(\d+)\s*[x×]\s*(\d+)/gi)) {
     max = Math.max(max, Number(match[1]), Number(match[2]));
   }
-  if (max === 0 && /^\d+$/.test(value.trim())) {
-    max = Number(value.trim());
+  return max || (/^\d+$/.test(value.trim()) ? Number(value.trim()) : 0);
+}
+
+async function pickFirstResolved(resolvedDir, baseDir, candidates) {
+  candidates.sort((a, b) => b.score - a.score);
+  for (const { src } of candidates) {
+    const hit = await resolveDeclaredIcon(resolvedDir, baseDir, src);
+    if (hit) {
+      return hit;
+    }
   }
-  return max;
+  return null;
 }
 
 async function findFaviconFromManifests(resolvedDir) {
@@ -157,43 +115,26 @@ async function findFaviconFromManifests(resolvedDir) {
     } catch {
       continue;
     }
-    if (!parsed || typeof parsed !== 'object' || !parsed.icons) {
+    if (!parsed?.icons || typeof parsed.icons !== 'object') {
       continue;
     }
 
-    const baseDir = dirname(manifestPath);
-    const candidates = [];
+    const entries = Array.isArray(parsed.icons)
+      ? parsed.icons.map((e) => ({ src: e?.src, sizes: e?.sizes, type: e?.type }))
+      : Object.entries(parsed.icons).map(([sizes, src]) => ({ src, sizes, type: '' }));
 
-    if (Array.isArray(parsed.icons)) {
-      for (const entry of parsed.icons) {
-        if (!entry || typeof entry.src !== 'string') {
-          continue;
-        }
-        const isSvg = /\.svg(?:[?#]|$)/i.test(entry.src) || /svg/i.test(entry.type ?? '');
-        const size = parseLargestSize(entry.sizes);
-        candidates.push({ src: entry.src, score: (isSvg ? 20000 : 0) + size });
-      }
-    } else if (typeof parsed.icons === 'object') {
-      for (const [sizeKey, src] of Object.entries(parsed.icons)) {
-        if (typeof src !== 'string') {
-          continue;
-        }
-        const numericSize = Number.parseInt(sizeKey, 10) || 0;
-        const preferred = numericSize >= 32 ? 1000 + numericSize : numericSize;
-        const isSvg = /\.svg(?:[?#]|$)/i.test(src);
-        candidates.push({ src, score: (isSvg ? 20000 : 0) + preferred });
-      }
-    }
+    const candidates = entries
+      .filter((e) => typeof e.src === 'string')
+      .map((e) => {
+        const isSvg = /\.svg(?:[?#]|$)/i.test(e.src) || /svg/i.test(e.type ?? '');
+        return { src: e.src, score: (isSvg ? 20000 : 0) + parseLargestSize(String(e.sizes ?? '')) };
+      });
 
-    candidates.sort((a, b) => b.score - a.score);
-    for (const candidate of candidates) {
-      const hit = await resolveDeclaredIcon(resolvedDir, baseDir, candidate.src);
-      if (hit) {
-        return hit;
-      }
+    const hit = await pickFirstResolved(resolvedDir, dirname(manifestPath), candidates);
+    if (hit) {
+      return hit;
     }
   }
-
   return null;
 }
 
@@ -213,144 +154,74 @@ async function findFaviconFromHtml(resolvedDir) {
       continue;
     }
 
-    const baseDir = dirname(htmlPath);
     const candidates = [];
-
-    for (const match of content.matchAll(/<link\b[^>]*>/gi)) {
-      const tag = match[0];
+    for (const [tag] of content.matchAll(/<link\b[^>]*>/gi)) {
       const rel = getHtmlAttr(tag, 'rel').toLowerCase();
-      if (!rel || !/\bicon\b/.test(rel) || rel.includes('mask-icon')) {
-        continue;
-      }
       const href = getHtmlAttr(tag, 'href');
-      if (!href) {
+      if (!href || !/\bicon\b/.test(rel) || rel.includes('mask-icon')) {
         continue;
       }
-      const isApple = rel.includes('apple-touch-icon');
       const isSvg = /\.svg(?:[?#]|$)/i.test(href) || /svg/i.test(getHtmlAttr(tag, 'type'));
-      const sizes = parseLargestSize(getHtmlAttr(tag, 'sizes'));
-      const score = (isApple ? 0 : 1000) + (isSvg ? 500 : 0) + Math.min(sizes, 256);
-      candidates.push({ href, score });
+      const score = (rel.includes('apple-touch-icon') ? 0 : 1000)
+        + (isSvg ? 500 : 0)
+        + Math.min(parseLargestSize(getHtmlAttr(tag, 'sizes')), 256);
+      candidates.push({ src: href, score });
     }
 
-    candidates.sort((a, b) => b.score - a.score);
-    for (const candidate of candidates) {
-      const hit = await resolveDeclaredIcon(resolvedDir, baseDir, candidate.href);
+    const hit = await pickFirstResolved(resolvedDir, dirname(htmlPath), candidates);
+    if (hit) {
+      return hit;
+    }
+  }
+  return null;
+}
+
+async function findFaviconFromKnownPaths(resolvedDir) {
+  for (const names of [FAVICON_NAMES, ICON_NAMES]) {
+    for (const dir of FAVICON_DIRS) {
+      for (const name of names) {
+        const hit = await resolveSafeImage(resolvedDir, join(resolvedDir, dir, name));
+        if (hit) {
+          return hit;
+        }
+      }
+    }
+  }
+
+  for (const relDir of ICON_SUBDIRS) {
+    const fullDir = join(resolvedDir, relDir);
+    let entries;
+    try {
+      entries = await readdir(fullDir);
+    } catch {
+      continue;
+    }
+    const ranked = entries
+      .filter((name) => FAVICON_MIME_TYPES[extname(name).toLowerCase()])
+      .map((name) => {
+        const ext = extname(name).toLowerCase();
+        const base = name.slice(0, -ext.length);
+        const size = Number(base.match(/(\d+)/)?.[1] ?? 0);
+        return { name, score: (ext === '.svg' ? 10000 : 0) + size };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    for (const { name } of ranked) {
+      const hit = await resolveSafeImage(resolvedDir, join(fullDir, name));
       if (hit) {
         return hit;
       }
     }
   }
 
-  return null;
-}
-
-function scoreScannedIcon(relPath) {
-  const ext = extname(relPath).toLowerCase();
-  if (!FAVICON_MIME_TYPES[ext]) {
-    return -1;
-  }
-
-  const parts = relPath.split(/[\\/]/);
-  const fileName = parts.at(-1).toLowerCase();
-  const baseName = fileName.slice(0, fileName.length - ext.length);
-  const parentDir = (parts.at(-2) ?? '').toLowerCase();
-  const depth = parts.length - 1;
-
-  let nameScore = 0;
-  if (baseName === 'favicon') {
-    nameScore = 100;
-  } else if (baseName.startsWith('favicon')) {
-    nameScore = 75;
-    if (/(?:-local|-dev|-square-white)$/.test(baseName)) {
-      nameScore -= 10;
-    }
-  } else if (baseName.startsWith('ic_launcher')) {
-    nameScore = 65;
-  } else if (baseName === 'icon' || baseName === 'app-icon' || baseName.startsWith('icon-')) {
-    nameScore = 55;
-  } else if ((parentDir === 'icon' || parentDir === 'icons') && /^\d+$/.test(baseName)) {
-    nameScore = 55;
-  } else {
-    return -1;
-  }
-
-  const dirBoosts = {
-    public: 22,
-    web: 20,
-    static: 20,
-    '': 18,
-    icons: 16,
-    icon: 16,
-    app: 12,
-    src: 10,
-    assets: 8,
-    dist: 4,
-  };
-  const topDir = depth === 0 ? '' : parts[0].toLowerCase();
-  const dirScore = (dirBoosts[topDir] ?? 0) - depth * 2;
-
-  let formatScore = 0;
-  if (ext === '.svg') {
-    formatScore = 30;
-  } else if (ext === '.png' || ext === '.webp') {
-    formatScore = 15;
-    const sizeMatch = baseName.match(/(\d{2,3})/);
-    if (sizeMatch) {
-      const size = Number(sizeMatch[1]);
-      formatScore += Math.min(Math.floor(size / 16), 12);
-    }
-  } else if (ext === '.ico') {
-    formatScore = 10;
-  }
-
-  return nameScore + dirScore + formatScore;
-}
-
-async function findFaviconByScan(resolvedDir) {
-  const candidates = [];
-
-  async function walk(currentDir, depth) {
-    if (depth > MAX_ICON_SCAN_DEPTH) {
-      return;
-    }
-    let entries;
-    try {
-      entries = await readdir(currentDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const entry of entries) {
-      const fullPath = join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name.startsWith('.') || SCAN_SKIP_DIRS.has(entry.name.toLowerCase())) {
-          continue;
+  for (const relRes of ANDROID_RES_DIRS) {
+    for (const density of ANDROID_DENSITIES) {
+      for (const name of ANDROID_ICONS) {
+        const hit = await resolveSafeImage(resolvedDir, join(resolvedDir, relRes, density, name));
+        if (hit) {
+          return hit;
         }
-        if (depth < MAX_ICON_SCAN_DEPTH) {
-          await walk(fullPath, depth + 1);
-        }
-        continue;
       }
-
-      if (!entry.isFile()) {
-        continue;
-      }
-      const relPath = relative(resolvedDir, fullPath);
-      const score = scoreScannedIcon(relPath);
-      if (score >= 0) {
-        candidates.push({ fullPath, score, relPath });
-      }
-    }
-  }
-
-  await walk(resolvedDir, 0);
-  candidates.sort((a, b) => b.score - a.score || a.relPath.localeCompare(b.relPath));
-
-  for (const candidate of candidates) {
-    const hit = await resolveSafeImage(resolvedDir, candidate.fullPath);
-    if (hit) {
-      return hit;
     }
   }
 

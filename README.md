@@ -63,7 +63,7 @@ Then open **https://vhost.test**.
 - **Live status**: shows whether linked and unlinked dev servers are currently running (`● Live :PORT`).
 - **Quick launchers**: open any project in your **IDE**, **Files**, **Terminal**, **Git repo**, or **Antigravity App**. Unavailable launchers are hidden automatically.
 - **In-place editing**: **Configure…** edits or renames a linked site directly without creating duplicates.
-- **Automatic favicons**: picks up icons from manifests, HTML `<link rel="icon">`, project directories, and Android adaptive launcher XML.
+- **Automatic favicons**: picks up icons from manifests, HTML `<link rel="icon">`, and common project icon paths.
 
 ## Configuration
 

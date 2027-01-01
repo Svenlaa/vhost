@@ -2,18 +2,20 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { FRAMEWORK_SPECS, WEB_FRAMEWORK_NAMES, prettyDriver } from '../src/drivers.js';
 import { GIT_PROVIDER_SPECS } from '../src/projects.js';
 
-const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const REPO_ROOT = dirname(import.meta.dirname);
 
-test('scripts/setup.sh passes bash -n, uses global-scope DNS IP, and never silently adds third-party repos', async () => {
+test('setup scripts pass bash -n, use global-scope DNS IP, and never silently add third-party repos', async () => {
   const scriptPath = join(REPO_ROOT, 'scripts', 'setup.sh');
+  const commonPath = join(REPO_ROOT, 'scripts', 'setup-common.sh');
   const macScriptPath = join(REPO_ROOT, 'scripts', 'setup-macos.sh');
+  execFileSync('bash', ['-n', commonPath]);
   execFileSync('bash', ['-n', scriptPath]);
   execFileSync('bash', ['-n', macScriptPath]);
+
   const content = await readFile(scriptPath, 'utf8');
   const codeOnly = content
     .split('\n')
@@ -37,12 +39,11 @@ test('every FRAMEWORK_SPEC has consistent prettyDriver labels and dashboard icon
     assert.equal(prettyDriver(`${spec.name}-static`), spec.label);
     if (spec.builds.some((b) => b.mode === 'service')) {
       assert.equal(prettyDriver(`${spec.name}-service`), `${spec.label} Service`);
-      assert.equal(prettyDriver(`${spec.name}-ssr`), `${spec.label} Service`);
     }
   }
 
   for (const name of WEB_FRAMEWORK_NAMES) {
-    assert.match(appJs, new RegExp(`case '${name}':`), `web/app.js itemVisual() missing case '${name}'`);
+    assert.match(appJs, new RegExp(`\\b${name}:\\s*\\{`), `web/app.js DRIVER_VISUALS missing ${name}`);
     assert.match(appCss, new RegExp(`\\.tone-${name}\\b`), `web/app.css missing .tone-${name} tint rule`);
   }
 });

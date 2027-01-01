@@ -2,9 +2,8 @@ import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { DEFAULT_CONFIG_FILE, getSetupScriptPath, loadConfig, saveConfig } from './config.js';
+import { join, resolve } from 'node:path';
+import { DEFAULT_CONFIG_FILE, getRepoRoot, getSetupScriptPath, loadConfig, saveConfig } from './config.js';
 import { prettyDriver } from './drivers.js';
 import { describeLaunchers, detectAvailableLaunchers, launchAction, validateLaunchDirectory } from './launchers.js';
 import { getSetupCommand } from './platform.js';
@@ -14,7 +13,8 @@ import { Vhost } from './vhost.js';
 const DEFAULT_PORT = 2026;
 const DEFAULT_HOST = '127.0.0.1';
 const SETUP_COMMAND = getSetupCommand({ scriptPath: getSetupScriptPath() });
-const WEB_DIR = join(dirname(dirname(fileURLToPath(import.meta.url))), 'web');
+const WEB_DIR = join(getRepoRoot(), 'web');
+const MAX_BODY_BYTES = 1024 * 64;
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
@@ -24,40 +24,39 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-const MAX_BODY_BYTES = 1024 * 64;
+const STATIC_ASSETS = {
+  '/app.css': { file: 'app.css', type: 'text/css; charset=utf-8', cache: 'no-cache' },
+  '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
+  '/icons.svg': {
+    file: 'icons.svg',
+    type: 'image/svg+xml; charset=utf-8',
+    cache: 'no-cache',
+    csp: "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  },
+};
 
 export function createDashboardServer(options = {}) {
-  const vhost = options.vhost ?? new Vhost();
-  const port = options.port ?? DEFAULT_PORT;
-  const host = options.host ?? DEFAULT_HOST;
-  const fixedScanDirs = options.scanDirs;
-  const configFile = options.configFile ?? process.env.VHOST_CONFIG_FILE ?? DEFAULT_CONFIG_FILE;
-  const allowedRoot = options.allowedRoot ?? homedir();
-  const launcher = options.launcher ?? launchAction;
-  const getAvailableLaunchers = options.availableLaunchers ?? detectAvailableLaunchers;
-  const csrfToken = options.csrfToken ?? crypto.randomBytes(32).toString('hex');
+  const ctx = {
+    vhost: options.vhost ?? new Vhost(),
+    fixedScanDirs: options.scanDirs,
+    configFile: options.configFile ?? process.env.VHOST_CONFIG_FILE ?? DEFAULT_CONFIG_FILE,
+    allowedRoot: options.allowedRoot ?? homedir(),
+    launcher: options.launcher ?? launchAction,
+    getAvailableLaunchers: options.availableLaunchers ?? detectAvailableLaunchers,
+    csrfToken: options.csrfToken ?? crypto.randomBytes(32).toString('hex'),
+  };
 
   const server = http.createServer(async (req, res) => {
     try {
-      await handleRequest(req, res, {
-        server,
-        vhost,
-        fixedScanDirs,
-        configFile,
-        allowedRoot,
-        launcher,
-        getAvailableLaunchers,
-        csrfToken,
-      });
+      await handleRequest(req, res, { ...ctx, server });
     } catch (error) {
-      const status = error.statusCode ?? 500;
-      sendJson(res, status, { error: error.message || 'Internal server error' });
+      sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
     }
   });
 
-  server.csrfToken = csrfToken;
-  server.dashboardPort = port;
-  server.dashboardHost = host;
+  server.csrfToken = ctx.csrfToken;
+  server.dashboardPort = options.port ?? DEFAULT_PORT;
+  server.dashboardHost = options.host ?? DEFAULT_HOST;
   return server;
 }
 
@@ -73,7 +72,6 @@ export async function startDashboardServer(options = {}) {
       resolvePromise();
     });
   });
-
   return server;
 }
 
@@ -86,66 +84,42 @@ async function handleRequest(req, res, ctx) {
 
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const method = (req.method ?? 'GET').toUpperCase();
-  const pathname = url.pathname;
+  const { pathname } = url;
 
-  // Static assets — handle HEAD alongside GET for probes and curl -I checks.
-  const isGetOrHead = method === 'GET' || method === 'HEAD';
-  if (isGetOrHead && pathname === '/') {
-    const html = await readFile(join(WEB_DIR, 'index.html'), 'utf8');
-    const rendered = html.replace('{{VHOST_TOKEN}}', ctx.csrfToken);
-    sendText(res, 200, method === 'HEAD' ? '' : rendered, 'text/html; charset=utf-8', {
-      'Cache-Control': 'no-store',
-    });
-    return;
-  }
-
-  if (isGetOrHead && pathname === '/app.css') {
-    const css = await readFile(join(WEB_DIR, 'app.css'), 'utf8');
-    sendText(res, 200, method === 'HEAD' ? '' : css, 'text/css; charset=utf-8', {
-      'Cache-Control': 'no-cache',
-    });
-    return;
-  }
-
-  if (isGetOrHead && pathname === '/app.js') {
-    const js = await readFile(join(WEB_DIR, 'app.js'), 'utf8');
-    sendText(res, 200, method === 'HEAD' ? '' : js, 'text/javascript; charset=utf-8', {
-      'Cache-Control': 'no-cache',
-    });
-    return;
-  }
-
-  if (isGetOrHead && pathname === '/favicon.svg') {
-    const svg = await readFile(join(WEB_DIR, 'favicon.svg'));
-    sendSandboxedAsset(res, method, svg, 'image/svg+xml; charset=utf-8');
-    return;
-  }
-
-  if (isGetOrHead && pathname === '/icons.svg') {
-    const svg = await readFile(join(WEB_DIR, 'icons.svg'), 'utf8');
-    sendText(res, 200, method === 'HEAD' ? '' : svg, 'image/svg+xml; charset=utf-8', {
-      'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-      'Cache-Control': 'no-cache',
-    });
-    return;
-  }
-
-  if (isGetOrHead && pathname === '/api/favicon') {
-    const targetPath = url.searchParams.get('path');
-    const resolvedDir = await validateLaunchDirectory(targetPath, ctx.allowedRoot);
-    const favicon = await findProjectFavicon(resolvedDir);
-    if (!favicon) {
-      sendJson(res, 404, { error: 'Favicon not found' });
+  if (method === 'GET' || method === 'HEAD') {
+    if (pathname === '/') {
+      const html = (await readFile(join(WEB_DIR, 'index.html'), 'utf8')).replace('{{VHOST_TOKEN}}', ctx.csrfToken);
+      sendText(res, 200, method === 'HEAD' ? '' : html, 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
       return;
     }
-    const bytes = favicon.svgBody
-      ? Buffer.from(favicon.svgBody, 'utf8')
-      : await readFile(favicon.path);
-    sendSandboxedAsset(res, method, bytes, favicon.contentType);
-    return;
+
+    if (pathname === '/favicon.svg') {
+      sendSandboxedAsset(res, method, await readFile(join(WEB_DIR, 'favicon.svg')), 'image/svg+xml; charset=utf-8');
+      return;
+    }
+
+    const asset = STATIC_ASSETS[pathname];
+    if (asset) {
+      const body = method === 'HEAD' ? '' : await readFile(join(WEB_DIR, asset.file), 'utf8');
+      sendText(res, 200, body, asset.type, {
+        'Cache-Control': asset.cache,
+        ...(asset.csp ? { 'Content-Security-Policy': asset.csp } : {}),
+      });
+      return;
+    }
+
+    if (pathname === '/api/favicon') {
+      const resolvedDir = await validateLaunchDirectory(url.searchParams.get('path'), ctx.allowedRoot);
+      const favicon = await findProjectFavicon(resolvedDir);
+      if (!favicon) {
+        sendJson(res, 404, { error: 'Favicon not found' });
+        return;
+      }
+      sendSandboxedAsset(res, method, await readFile(favicon.path), favicon.contentType);
+      return;
+    }
   }
 
-  // API read routes
   if (method === 'GET' && pathname === '/api/config') {
     const config = loadConfig(ctx.configFile);
     const { detected } = await describeLaunchers();
@@ -162,47 +136,43 @@ async function handleRequest(req, res, ctx) {
   if (method === 'GET' && pathname === '/api/state') {
     const config = loadConfig(ctx.configFile);
     const scanDirs = ctx.fixedScanDirs ?? config.resolvedScanDirs;
-    const tld = activeTld;
     const [rawSites, launchers, checks] = await Promise.all([
       ctx.vhost.listSites(),
       ctx.getAvailableLaunchers({ configFile: ctx.configFile }),
       ctx.vhost.doctor(),
     ]);
 
-    const [sites, projects] = await Promise.all([
-      Promise.all(rawSites.map(async (site) => {
-        const iconDir = site.projectRoot ?? site.documentRoot;
-        const isUpstream = site.mode === 'proxy' || site.mode === 'service';
-        const [git, live, serviceStatus, favicon] = await Promise.all([
-          getGitInfo(iconDir),
-          isUpstream ? probeUpstream(site.upstream) : Promise.resolve(null),
-          site.mode === 'service' ? ctx.vhost.getSiteServiceStatus(site) : Promise.resolve(null),
-          findProjectFavicon(iconDir),
-        ]);
-        return {
-          ...site,
-          driverLabel: prettyDriver(site.driver),
-          git,
-          live,
-          ...(serviceStatus ? { serviceStatus } : {}),
-          faviconUrl: buildFaviconUrl(iconDir, favicon),
-        };
-      })),
-      scanProjects({ scanDirs, linkedSites: rawSites, tld }),
-    ]);
+    const projects = await scanProjects({ scanDirs, linkedSites: rawSites, tld: activeTld });
+    const projectsByPath = new Map(projects.map((p) => [p.path, p]));
+
+    const sites = await Promise.all(rawSites.map(async (site) => {
+      const iconDir = site.projectRoot ?? site.documentRoot;
+      const scanned = iconDir ? projectsByPath.get(resolve(iconDir)) : null;
+      const isUpstream = site.mode === 'proxy' || site.mode === 'service';
+      const [git, live, serviceStatus, faviconUrl] = await Promise.all([
+        scanned ? scanned.git : getGitInfo(iconDir),
+        isUpstream ? probeUpstream(site.upstream) : null,
+        site.mode === 'service' ? ctx.vhost.getSiteServiceStatus(site) : null,
+        scanned ? scanned.faviconUrl : findProjectFavicon(iconDir).then((fav) => buildFaviconUrl(iconDir, fav)),
+      ]);
+      return {
+        ...site,
+        driverLabel: prettyDriver(site.driver),
+        git,
+        live,
+        ...(serviceStatus ? { serviceStatus } : {}),
+        faviconUrl,
+      };
+    }));
 
     const passing = checks.filter((c) => c.ok).length;
     sendJson(res, 200, {
-      tld,
+      tld: activeTld,
       sites,
       projects,
       launchers,
       scanDirs,
-      doctorSummary: {
-        ok: passing === checks.length,
-        passing,
-        total: checks.length,
-      },
+      doctorSummary: { ok: passing === checks.length, passing, total: checks.length },
       setupCommand: SETUP_COMMAND,
     });
     return;
@@ -210,37 +180,16 @@ async function handleRequest(req, res, ctx) {
 
   if (method === 'GET' && pathname === '/api/doctor') {
     const checks = await ctx.vhost.doctor();
-    sendJson(res, 200, {
-      ok: checks.every((check) => check.ok),
-      checks,
-      setupCommand: SETUP_COMMAND,
-    });
+    sendJson(res, 200, { ok: checks.every((check) => check.ok), checks, setupCommand: SETUP_COMMAND });
     return;
   }
 
-  // Mutating API routes require CSRF, Origin, Sec-Fetch-Site, and JSON checks
-  if (pathname.startsWith('/api/') && (method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH')) {
+  if (pathname.startsWith('/api/') && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
     assertMutatingRequestAllowed(req, ctx.server, ctx.csrfToken, activeTld);
 
     if (method === 'POST' && pathname === '/api/sites') {
-      const body = await readJsonBody(req);
-      try {
-        const site = await ctx.vhost.link({
-          siteName: typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : undefined,
-          projectDir: typeof body.projectDir === 'string' && body.projectDir.trim() ? body.projectDir.trim() : undefined,
-          target: typeof body.target === 'string' && body.target.trim() ? body.target.trim() : undefined,
-          port: body.port !== undefined && body.port !== null && body.port !== '' ? String(body.port) : undefined,
-          proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
-          staticMode: Boolean(body.staticMode),
-          serviceMode: Boolean(body.serviceMode || body.ssrMode),
-          root: typeof body.root === 'string' && body.root.trim() ? body.root.trim() : undefined,
-          ssl: body.ssl === undefined ? true : Boolean(body.ssl),
-          preserveHost: Boolean(body.preserveHost),
-        });
-        sendJson(res, 201, { site });
-      } catch (error) {
-        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
-      }
+      const site = await ctx.vhost.link(parseSitePayload(await readJsonBody(req)));
+      sendJson(res, 201, { site });
       return;
     }
 
@@ -252,14 +201,10 @@ async function handleRequest(req, res, ctx) {
         sendJson(res, 400, { error: 'Expected boolean "ssl" field' });
         return;
       }
-      try {
-        const site = body.ssl
-          ? await ctx.vhost.secure({ siteName: serverName })
-          : await ctx.vhost.unsecure({ siteName: serverName });
-        sendJson(res, 200, { site });
-      } catch (error) {
-        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
-      }
+      const site = body.ssl
+        ? await ctx.vhost.secure({ siteName: serverName })
+        : await ctx.vhost.unsecure({ siteName: serverName });
+      sendJson(res, 200, { site });
       return;
     }
 
@@ -267,77 +212,39 @@ async function handleRequest(req, res, ctx) {
     if (method === 'POST' && serviceMatch) {
       const serverName = decodePathParam(serviceMatch[1]);
       const body = await readJsonBody(req);
-      if (body.action !== 'start' && body.action !== 'stop' && body.action !== 'restart') {
+      if (!['start', 'stop', 'restart'].includes(body.action)) {
         sendJson(res, 400, { error: 'Expected "action" to be "start", "stop", or "restart"' });
         return;
       }
-      try {
-        const result = await ctx.vhost.controlService(serverName, body.action);
-        sendJson(res, 200, result);
-      } catch (error) {
-        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
-      }
+      sendJson(res, 200, await ctx.vhost.controlService(serverName, body.action));
       return;
     }
 
     const siteMatch = pathname.match(/^\/api\/sites\/([^/]+)$/);
     if (method === 'PUT' && siteMatch) {
-      const existingName = decodePathParam(siteMatch[1]);
-      const body = await readJsonBody(req);
-      try {
-        const site = await ctx.vhost.update(existingName, {
-          siteName: typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : undefined,
-          projectDir: typeof body.projectDir === 'string' && body.projectDir.trim() ? body.projectDir.trim() : undefined,
-          target: typeof body.target === 'string' && body.target.trim() ? body.target.trim() : undefined,
-          port: body.port !== undefined && body.port !== null && body.port !== '' ? String(body.port) : undefined,
-          proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
-          staticMode: Boolean(body.staticMode),
-          serviceMode: Boolean(body.serviceMode || body.ssrMode),
-          root: typeof body.root === 'string' && body.root.trim() ? body.root.trim() : undefined,
-          ssl: body.ssl === undefined ? true : Boolean(body.ssl),
-          preserveHost: Boolean(body.preserveHost),
-        });
-        sendJson(res, 200, { site });
-      } catch (error) {
-        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
-      }
+      const site = await ctx.vhost.update(decodePathParam(siteMatch[1]), parseSitePayload(await readJsonBody(req)));
+      sendJson(res, 200, { site });
       return;
     }
 
     if (method === 'DELETE' && siteMatch) {
-      const serverName = decodePathParam(siteMatch[1]);
-      try {
-        const site = await ctx.vhost.unlink({ siteName: serverName });
-        sendJson(res, 200, { site });
-      } catch (error) {
-        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
-      }
+      sendJson(res, 200, { site: await ctx.vhost.unlink({ siteName: decodePathParam(siteMatch[1]) }) });
       return;
     }
 
     if (method === 'POST' && pathname === '/api/prune') {
-      try {
-        const removed = await ctx.vhost.pruneStaleSites();
-        sendJson(res, 200, { removed });
-      } catch (error) {
-        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
-      }
+      sendJson(res, 200, { removed: await ctx.vhost.pruneStaleSites() });
       return;
     }
 
     if (method === 'POST' && pathname === '/api/restart') {
-      try {
-        await ctx.vhost.restart();
-        sendJson(res, 200, { restarted: true });
-      } catch (error) {
-        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
-      }
+      await ctx.vhost.restart();
+      sendJson(res, 200, { restarted: true });
       return;
     }
 
     if (method === 'PUT' && pathname === '/api/config') {
-      const body = await readJsonBody(req);
-      const saved = await saveConfig(body, ctx.configFile);
+      const saved = await saveConfig(await readJsonBody(req), ctx.configFile);
       const { detected } = await describeLaunchers();
       sendJson(res, 200, {
         configFile: saved.configFile,
@@ -351,16 +258,31 @@ async function handleRequest(req, res, ctx) {
 
     if (method === 'POST' && pathname === '/api/open') {
       const body = await readJsonBody(req);
-      const result = await ctx.launcher(body.action, body.path, {
+      sendJson(res, 200, await ctx.launcher(body.action, body.path, {
         configFile: ctx.configFile,
         allowedRoot: ctx.allowedRoot,
-      });
-      sendJson(res, 200, result);
+      }));
       return;
     }
   }
 
   sendJson(res, 404, { error: 'Not found' });
+}
+
+function parseSitePayload(body) {
+  const nonEmpty = (val) => (typeof val === 'string' && val.trim() ? val.trim() : undefined);
+  return {
+    siteName: nonEmpty(body.siteName),
+    projectDir: nonEmpty(body.projectDir),
+    target: nonEmpty(body.target),
+    port: body.port !== undefined && body.port !== null && body.port !== '' ? String(body.port) : undefined,
+    proxy: nonEmpty(body.proxy),
+    staticMode: Boolean(body.staticMode),
+    serviceMode: Boolean(body.serviceMode),
+    root: nonEmpty(body.root),
+    ssl: body.ssl === undefined ? true : Boolean(body.ssl),
+    preserveHost: Boolean(body.preserveHost),
+  };
 }
 
 function decodePathParam(raw) {
@@ -375,10 +297,13 @@ function decodePathParam(raw) {
 
 function getBoundPort(server) {
   const addr = server.address();
-  if (addr && typeof addr === 'object') {
-    return addr.port;
-  }
-  return server.dashboardPort ?? DEFAULT_PORT;
+  return addr && typeof addr === 'object' ? addr.port : (server.dashboardPort ?? DEFAULT_PORT);
+}
+
+function allowedDashboardHosts(server, tld = 'test') {
+  const port = getBoundPort(server);
+  const hosts = new Set(['vhost.test', `vhost.${tld}`]);
+  return { hosts, port };
 }
 
 function isAllowedHost(hostHeader, server, tld = 'test') {
@@ -386,18 +311,16 @@ function isAllowedHost(hostHeader, server, tld = 'test') {
     return false;
   }
   const normalized = hostHeader.trim().toLowerCase();
-  const port = getBoundPort(server);
-  const dashboardHost = `vhost.${tld}`;
-  return (
-    normalized === 'vhost.test' ||
-    normalized === 'vhost.test:80' ||
-    normalized === 'vhost.test:443' ||
-    normalized === dashboardHost ||
-    normalized === `${dashboardHost}:80` ||
-    normalized === `${dashboardHost}:443` ||
-    normalized === `127.0.0.1:${port}` ||
-    normalized === `localhost:${port}`
-  );
+  const { hosts, port } = allowedDashboardHosts(server, tld);
+  if (normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`) {
+    return true;
+  }
+  for (const h of hosts) {
+    if (normalized === h || normalized === `${h}:80` || normalized === `${h}:443`) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isAllowedOrigin(originHeader, server, tld = 'test') {
@@ -405,56 +328,44 @@ function isAllowedOrigin(originHeader, server, tld = 'test') {
     return true;
   }
   const normalized = originHeader.trim().toLowerCase();
-  const port = getBoundPort(server);
-  const dashboardHost = `vhost.${tld}`;
-  return (
-    normalized === 'https://vhost.test' ||
-    normalized === 'http://vhost.test' ||
-    normalized === `https://${dashboardHost}` ||
-    normalized === `http://${dashboardHost}` ||
-    normalized === `http://127.0.0.1:${port}` ||
-    normalized === `http://localhost:${port}`
-  );
+  const { hosts, port } = allowedDashboardHosts(server, tld);
+  if (normalized === `http://127.0.0.1:${port}` || normalized === `http://localhost:${port}`) {
+    return true;
+  }
+  for (const h of hosts) {
+    if (normalized === `https://${h}` || normalized === `http://${h}`) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function assertMutatingRequestAllowed(req, server, csrfToken, tld = 'test') {
   const secFetchSite = req.headers['sec-fetch-site'];
   if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
-    const error = new Error('Cross-site request blocked');
-    error.statusCode = 403;
-    throw error;
+    throw httpError(403, 'Cross-site request blocked');
   }
-
   if (!isAllowedOrigin(req.headers.origin, server, tld)) {
-    const error = new Error('Disallowed Origin header');
-    error.statusCode = 403;
-    throw error;
+    throw httpError(403, 'Disallowed Origin header');
   }
 
   const token = req.headers['x-vhost-token'];
   if (typeof token !== 'string' || !tokensEqual(token, csrfToken)) {
-    const error = new Error('Invalid or missing X-Vhost-Token');
-    error.statusCode = 403;
-    throw error;
+    throw httpError(403, 'Invalid or missing X-Vhost-Token');
   }
 
   const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
   const method = (req.method ?? '').toUpperCase();
   const hasBody = Number(req.headers['content-length'] ?? 0) > 0 || Boolean(req.headers['transfer-encoding']);
   if ((method === 'POST' || method === 'PUT' || method === 'PATCH' || hasBody) && !contentType.startsWith('application/json')) {
-    const error = new Error('Expected Content-Type: application/json');
-    error.statusCode = 415;
-    throw error;
+    throw httpError(415, 'Expected Content-Type: application/json');
   }
 }
 
 function tokensEqual(provided, expected) {
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
-  if (a.length !== b.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(a, b);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 async function readJsonBody(req) {
@@ -464,9 +375,7 @@ async function readJsonBody(req) {
   for await (const chunk of req) {
     total += chunk.length;
     if (total > MAX_BODY_BYTES) {
-      const error = new Error('Request body too large');
-      error.statusCode = 413;
-      throw error;
+      throw httpError(413, 'Request body too large');
     }
     chunks.push(chunk);
   }
@@ -483,10 +392,14 @@ async function readJsonBody(req) {
     }
     return parsed;
   } catch {
-    const error = new Error('Invalid JSON body');
-    error.statusCode = 400;
-    throw error;
+    throw httpError(400, 'Invalid JSON body');
   }
+}
+
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
 }
 
 function classifyVhostError(error) {
@@ -526,17 +439,12 @@ function sendSandboxedAsset(res, method, bytes, contentType, cacheControl = 'max
 }
 
 function sendJson(res, status, data) {
-  const body = JSON.stringify(data);
-  sendText(res, status, body, 'application/json; charset=utf-8', {
+  sendText(res, status, JSON.stringify(data), 'application/json; charset=utf-8', {
     'Cache-Control': 'no-store',
   });
 }
 
 function sendText(res, status, body, contentType, extraHeaders = {}) {
-  res.writeHead(status, {
-    ...SECURITY_HEADERS,
-    'Content-Type': contentType,
-    ...extraHeaders,
-  });
+  res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': contentType, ...extraHeaders });
   res.end(body);
 }

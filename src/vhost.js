@@ -53,7 +53,7 @@ export class Vhost {
     this.nssdbDir = options.nssdbDir ?? DEFAULT_NSSDB_DIR;
     this.resolverDir = options.resolverDir;
     this.adminUrl = options.adminUrl ?? DEFAULT_ADMIN_URL;
-    this.serviceManager = options.serviceManager ?? options.ssrManager ?? new ManagedServiceManager({
+    this.serviceManager = options.serviceManager ?? new ManagedServiceManager({
       platform: this.platform,
       uid: this.uid,
       runner: this.runner,
@@ -74,7 +74,6 @@ export class Vhost {
     proxy,
     staticMode = false,
     serviceMode = false,
-    ssrMode = false,
     root,
     ssl = true,
     preserveHost = false,
@@ -95,7 +94,7 @@ export class Vhost {
       port,
       target,
       staticMode,
-      serviceMode: Boolean(serviceMode || ssrMode),
+      serviceMode: Boolean(serviceMode),
       root,
     });
 
@@ -516,11 +515,3 @@ async function assertDirectory(path) {
 }
 
 export { normalizeSiteName, parseManagedSites, renderVhostBlock };
-export const internals = {
-  normalizeSiteName,
-  upsertManagedBlock,
-  removeManagedBlock,
-  renderVhostBlock,
-  parseManagedSites,
-  isPathAtOrBelow: isInsideDirectory,
-};

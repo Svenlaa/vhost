@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
-import { basename, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, resolve } from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { getSetupScriptPath } from './config.js';
 import { isProxyTarget } from './drivers.js';
@@ -8,102 +7,104 @@ import { getBrowserOpenCommand, getSetupCommand, isMacOS } from './platform.js';
 import { startDashboardServer } from './server.js';
 import { Vhost } from './vhost.js';
 
-const COMMANDS = new Set([
-  'link',
-  'proxy',
-  'unlink',
-  'secure',
-  'unsecure',
-  'start',
-  'stop',
-  'restart',
-  'logs',
-  'list',
-  'info',
-  'prune',
-  'doctor',
-  'dashboard',
-  'ui',
-  'setup',
-  'help',
-]);
-
 export async function main(argv, options = {}) {
   const vhost = options.vhost ?? new Vhost(options);
-  const { args, globalOptions } = parseGlobalOptions(argv);
-  const command = args[0] ?? 'help';
-
-  if (!COMMANDS.has(command)) {
-    throw usageError(`Unknown command: ${command}`);
-  }
+  const { args, json } = extractJsonFlag(argv);
+  const [command = 'help', ...rest] = args;
 
   switch (command) {
     case 'link':
-      return link(vhost, args.slice(1));
+      return link(vhost, rest);
     case 'proxy':
-      return proxy(vhost, args.slice(1));
+      return proxy(vhost, rest);
     case 'unlink':
-      return unlink(vhost, args.slice(1));
+      return singleSite(rest, 'unlink', async (siteName) => {
+        const site = await vhost.unlink({ siteName });
+        console.log(`Unlinked ${site.serverName}`);
+      });
     case 'secure':
-      return secure(vhost, args.slice(1));
+      return singleSite(rest, 'secure', async (siteName) => {
+        const site = await vhost.secure({ siteName });
+        console.log(`Secured https://${site.serverName}`);
+      });
     case 'unsecure':
-      return unsecure(vhost, args.slice(1));
+      return singleSite(rest, 'unsecure', async (siteName) => {
+        const site = await vhost.unsecure({ siteName });
+        console.log(`Switched http://${site.serverName} to HTTP only`);
+      });
     case 'start':
-      return start(vhost, args.slice(1));
     case 'stop':
-      return stop(vhost, args.slice(1));
+      return singleSite(rest, command, async (siteName) => {
+        const { site, serviceStatus } = await vhost.controlService(siteName, command);
+        const verb = command === 'start' ? 'Started' : 'Stopped';
+        console.log(`${verb} ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
+      });
     case 'restart':
-      return restart(vhost, args.slice(1));
+      return singleSite(rest, 'restart', async (siteName) => {
+        if (siteName !== undefined) {
+          const { site, serviceStatus } = await vhost.controlService(siteName, 'restart');
+          console.log(`Restarted ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
+          return;
+        }
+        await vhost.restart();
+        console.log('Caddy restarted');
+      });
     case 'logs':
-      return logs(vhost, args.slice(1));
+      return logs(vhost, rest);
     case 'list':
-      return list(vhost, args.slice(1), globalOptions, false);
+      return list(vhost, rest, json, false);
     case 'info':
-      return list(vhost, args.slice(1), globalOptions, true);
+      return list(vhost, rest, json, true);
     case 'prune':
-      return prune(vhost, args.slice(1), globalOptions);
+      return prune(vhost, rest, json);
     case 'doctor':
-      return doctor(vhost, args.slice(1), globalOptions);
+      return doctor(vhost, rest, json);
     case 'dashboard':
     case 'ui':
-      return dashboard(vhost, args.slice(1));
+      return dashboard(vhost, rest);
     case 'setup':
-      return setup(args.slice(1));
+      return setup(rest);
     case 'help':
       return help();
+    default:
+      throw usageError(`Unknown command: ${command}`);
   }
 }
 
-async function link(vhost, args) {
-  const { flags, values, positional } = parseArgs(args, {
-    booleanFlags: ['insecure', 'static', 'service', 'ssr', 'preserve-host'],
-    valueFlags: ['port', 'proxy', 'root'],
-  });
+async function singleSite(args, name, fn) {
+  const { positionals } = parseCliArgs(args);
+  if (positionals.length > 1) {
+    throw usageError(`Usage: vhost ${name} [site-name]`);
+  }
+  await fn(positionals[0]);
+}
 
-  if (positional.length > 2) {
+async function link(vhost, args) {
+  const { values, positionals } = parseCliArgs(args, {
+    booleans: ['insecure', 'static', 'service', 'preserve-host'],
+    strings: ['port', 'proxy', 'root'],
+  });
+  if (positionals.length > 2) {
     throw usageError('Usage: vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--service] [--root <dir>] [--insecure] [--preserve-host]');
   }
 
-  let siteName;
+  let siteName = basename(vhost.cwd);
   let projectDir = vhost.cwd;
   let target;
 
-  if (positional.length === 1) {
-    if (isProxyTarget(positional[0])) {
-      siteName = basename(vhost.cwd);
-      target = positional[0];
+  if (positionals.length === 1) {
+    if (isProxyTarget(positionals[0])) {
+      target = positionals[0];
     } else {
-      siteName = positional[0];
+      siteName = positionals[0];
     }
-  } else if (positional.length === 2) {
-    siteName = positional[0];
-    if (isProxyTarget(positional[1])) {
-      target = positional[1];
+  } else if (positionals.length === 2) {
+    siteName = positionals[0];
+    if (isProxyTarget(positionals[1])) {
+      target = positionals[1];
     } else {
-      projectDir = resolve(vhost.cwd, positional[1]);
+      projectDir = resolve(vhost.cwd, positionals[1]);
     }
-  } else {
-    siteName = basename(vhost.cwd);
   }
 
   const site = await vhost.link({
@@ -112,113 +113,38 @@ async function link(vhost, args) {
     target,
     port: values.port,
     proxy: values.proxy,
-    staticMode: Boolean(flags.static),
-    serviceMode: Boolean(flags.service || flags.ssr),
+    staticMode: Boolean(values.static),
+    serviceMode: Boolean(values.service),
     root: values.root,
-    ssl: !flags.insecure,
-    preserveHost: Boolean(flags['preserve-host']),
+    ssl: !values.insecure,
+    preserveHost: Boolean(values['preserve-host']),
   });
-
   printLinked(site);
 }
 
 async function proxy(vhost, args) {
-  const { flags, positional } = parseArgs(args, {
-    booleanFlags: ['insecure', 'preserve-host'],
-    valueFlags: [],
-  });
-
-  if (positional.length < 1 || positional.length > 2) {
+  const { values, positionals } = parseCliArgs(args, { booleans: ['insecure', 'preserve-host'] });
+  if (positionals.length < 1 || positionals.length > 2) {
     throw usageError('Usage: vhost proxy [site-name] <port|url> [--insecure] [--preserve-host]');
   }
 
-  const [siteName, proxyTarget] = positional.length === 1
-    ? [basename(vhost.cwd), positional[0]]
-    : [positional[0], positional[1]];
+  const [siteName, proxyTarget] = positionals.length === 1
+    ? [basename(vhost.cwd), positionals[0]]
+    : [positionals[0], positionals[1]];
 
   const site = await vhost.link({
     siteName,
     projectDir: vhost.cwd,
     proxy: proxyTarget,
-    ssl: !flags.insecure,
-    preserveHost: Boolean(flags['preserve-host']),
+    ssl: !values.insecure,
+    preserveHost: Boolean(values['preserve-host']),
   });
-
   printLinked(site);
 }
 
-async function unlink(vhost, args) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 1) {
-    throw usageError('Usage: vhost unlink [site-name]');
-  }
-
-  const site = await vhost.unlink({ siteName: positional[0] });
-  console.log(`Unlinked ${site.serverName}`);
-}
-
-async function secure(vhost, args) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 1) {
-    throw usageError('Usage: vhost secure [site-name]');
-  }
-
-  const site = await vhost.secure({ siteName: positional[0] });
-  console.log(`Secured https://${site.serverName}`);
-}
-
-async function unsecure(vhost, args) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 1) {
-    throw usageError('Usage: vhost unsecure [site-name]');
-  }
-
-  const site = await vhost.unsecure({ siteName: positional[0] });
-  console.log(`Switched http://${site.serverName} to HTTP only`);
-}
-
-async function start(vhost, args) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 1) {
-    throw usageError('Usage: vhost start [site-name]');
-  }
-
-  const { site, serviceStatus } = await vhost.controlService(positional[0], 'start');
-  console.log(`Started ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
-}
-
-async function stop(vhost, args) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 1) {
-    throw usageError('Usage: vhost stop [site-name]');
-  }
-
-  const { site, serviceStatus } = await vhost.controlService(positional[0], 'stop');
-  console.log(`Stopped ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
-}
-
-async function restart(vhost, args) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 1) {
-    throw usageError('Usage: vhost restart [site-name]');
-  }
-
-  if (positional.length === 1) {
-    const { site, serviceStatus } = await vhost.controlService(positional[0], 'restart');
-    console.log(`Restarted ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
-    return;
-  }
-
-  await vhost.restart();
-  console.log('Caddy restarted');
-}
-
 async function logs(vhost, args) {
-  const { flags, values, positional } = parseArgs(args, {
-    booleanFlags: ['follow'],
-    valueFlags: ['lines'],
-  });
-  if (positional.length > 1) {
+  const { values, positionals } = parseCliArgs(args, { booleans: ['follow'], strings: ['lines'] });
+  if (positionals.length > 1) {
     throw usageError('Usage: vhost logs [site-name] [--lines <n>] [--follow]');
   }
 
@@ -226,22 +152,19 @@ async function logs(vhost, args) {
   if (!Number.isInteger(lines) || lines < 1 || lines > 10000) {
     throw usageError(`Invalid --lines value: ${values.lines}`);
   }
-
-  await vhost.siteLogs(positional[0], { lines, follow: Boolean(flags.follow) });
+  await vhost.siteLogs(positionals[0], { lines, follow: Boolean(values.follow) });
 }
 
-async function list(vhost, args, globalOptions, currentDirectory = false) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > (currentDirectory ? 0 : 1)) {
+async function list(vhost, args, json, currentDirectory) {
+  const { positionals } = parseCliArgs(args);
+  if (positionals.length > (currentDirectory ? 0 : 1)) {
     throw usageError(`Usage: vhost ${currentDirectory ? 'info' : 'list [directory]'}`);
   }
 
-  const directory = currentDirectory
-    ? vhost.cwd
-    : positional[0] && resolve(vhost.cwd, positional[0]);
+  const directory = currentDirectory ? vhost.cwd : positionals[0] && resolve(vhost.cwd, positionals[0]);
   const sites = await vhost.listSites(directory);
 
-  if (globalOptions.json) {
+  if (json) {
     console.log(JSON.stringify(sites.map((site) => ({
       serverName: site.serverName,
       url: site.url,
@@ -267,18 +190,17 @@ async function list(vhost, args, globalOptions, currentDirectory = false) {
   ]);
 }
 
-async function prune(vhost, args, globalOptions) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 0) {
+async function prune(vhost, args, json) {
+  const { positionals } = parseCliArgs(args);
+  if (positionals.length > 0) {
     throw usageError('Usage: vhost prune');
   }
 
   const sites = await vhost.pruneStaleSites();
-  if (globalOptions.json) {
+  if (json) {
     console.log(JSON.stringify(sites, null, 2));
     return;
   }
-
   if (sites.length === 0) {
     console.log('No stale vhost sites found.');
     return;
@@ -286,24 +208,20 @@ async function prune(vhost, args, globalOptions) {
 
   printTable([
     ['Removed Site', 'Driver', 'Path'],
-    ...sites.map((site) => [
-      site.serverName,
-      site.driver ?? '-',
-      site.documentRoot ?? site.projectRoot ?? '-',
-    ]),
+    ...sites.map((site) => [site.serverName, site.driver ?? '-', site.documentRoot ?? site.projectRoot ?? '-']),
   ]);
 }
 
-async function doctor(vhost, args, globalOptions) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 0) {
+async function doctor(vhost, args, json) {
+  const { positionals } = parseCliArgs(args);
+  if (positionals.length > 0) {
     throw usageError('Usage: vhost doctor');
   }
 
   const checks = await vhost.doctor();
   const allOk = checks.every((check) => check.ok);
 
-  if (globalOptions.json) {
+  if (json) {
     console.log(JSON.stringify({ ok: allOk, checks }, null, 2));
     if (!allOk) {
       process.exitCode = 1;
@@ -312,23 +230,17 @@ async function doctor(vhost, args, globalOptions) {
   }
 
   for (const check of checks) {
-    const icon = check.ok ? '✓' : '✗';
-    console.log(`${icon} ${check.name.padEnd(20)} ${check.detail}`);
+    console.log(`${check.ok ? '✓' : '✗'} ${check.name.padEnd(20)} ${check.detail}`);
   }
-
   if (!allOk) {
-    const setupCmd = getSetupCommand({ platform: vhost.platform, scriptPath: getSetupScriptPath() });
-    console.log(`\nRun to finish system setup:\n  ${setupCmd}`);
+    console.log(`\nRun to finish system setup:\n  ${getSetupCommand({ platform: vhost.platform, scriptPath: getSetupScriptPath() })}`);
     process.exitCode = 1;
   }
 }
 
 async function dashboard(vhost, args) {
-  const { flags, values, positional } = parseArgs(args, {
-    booleanFlags: ['open'],
-    valueFlags: ['port'],
-  });
-  if (positional.length > 0) {
+  const { values, positionals } = parseCliArgs(args, { booleans: ['open'], strings: ['port'] });
+  if (positionals.length > 0) {
     throw usageError('Usage: vhost dashboard [--port <port>] [--open]');
   }
 
@@ -337,14 +249,13 @@ async function dashboard(vhost, args) {
     throw usageError(`Invalid port: ${values.port}`);
   }
 
-  if (flags.open) {
+  if (values.open) {
     const checks = await vhost.doctor();
     const caddyAndDnsOk = checks
       .filter((check) => check.name === 'dns-resolution' || check.name === 'caddy-service')
       .every((check) => check.ok);
     const targetUrl = caddyAndDnsOk ? `https://vhost.${vhost.tld ?? 'test'}` : `http://127.0.0.1:${port}`;
-    const child = spawn(getBrowserOpenCommand(vhost.platform), [targetUrl], { detached: true, stdio: 'ignore' });
-    child.unref();
+    spawn(getBrowserOpenCommand(vhost.platform), [targetUrl], { detached: true, stdio: 'ignore' }).unref();
     console.log(`Opening ${targetUrl}`);
     return;
   }
@@ -361,26 +272,12 @@ async function dashboard(vhost, args) {
 
 async function setup(args) {
   const scriptPath = getSetupScriptPath();
-  if (args.includes('--help') || args.includes('-h') || isMacOS()) {
-    await new Promise((resolvePromise, rejectPromise) => {
-      const child = spawn(scriptPath, args, { stdio: 'inherit' });
-      child.on('error', rejectPromise);
-      child.on('close', (code) => {
-        if (code === 0) {
-          resolvePromise();
-        } else {
-          const error = new Error(`Setup failed with exit code ${code}`);
-          error.exitCode = code ?? 1;
-          rejectPromise(error);
-        }
-      });
-    });
-    return;
-  }
+  const direct = args.includes('--help') || args.includes('-h') || isMacOS();
+  const bin = direct ? scriptPath : (process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? 'pkexec' : 'sudo');
+  const spawnArgs = direct ? args : [scriptPath, ...args];
 
-  const elevator = process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? 'pkexec' : 'sudo';
   await new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(elevator, [scriptPath, ...args], { stdio: 'inherit' });
+    const child = spawn(bin, spawnArgs, { stdio: 'inherit' });
     child.on('error', rejectPromise);
     child.on('close', (code) => {
       if (code === 0) {
@@ -433,51 +330,31 @@ function printLinked(site) {
 }
 
 function printTable(rows) {
-  const widths = rows[0].map((_, column) => Math.max(
-    ...rows.map((row) => String(row[column]).length),
-  ));
-
+  const widths = rows[0].map((_, col) => Math.max(...rows.map((row) => String(row[col]).length)));
   for (const row of rows) {
-    console.log(row.map((value, index) => String(value).padEnd(widths[index])).join('  '));
+    console.log(row.map((value, idx) => String(value).padEnd(widths[idx])).join('  '));
   }
 }
 
-function parseGlobalOptions(argv) {
-  const args = [];
-  const globalOptions = {};
-
-  for (const arg of argv) {
+function extractJsonFlag(argv) {
+  let json = false;
+  const args = argv.filter((arg) => {
     if (arg === '--json') {
-      globalOptions.json = true;
-      continue;
+      json = true;
+      return false;
     }
-    args.push(arg);
-  }
-
-  return { args, globalOptions };
+    return true;
+  });
+  return { args, json };
 }
 
-function parseArgs(args, { booleanFlags = [], valueFlags = [] }) {
-  const options = {};
-  for (const name of booleanFlags) {
-    options[name] = { type: 'boolean' };
-  }
-  for (const name of valueFlags) {
-    options[name] = { type: 'string' };
-  }
-
+function parseCliArgs(args, { booleans = [], strings = [] } = {}) {
+  const options = {
+    ...Object.fromEntries(booleans.map((name) => [name, { type: 'boolean' }])),
+    ...Object.fromEntries(strings.map((name) => [name, { type: 'string' }])),
+  };
   try {
-    const parsed = nodeParseArgs({
-      args,
-      options,
-      allowPositionals: true,
-      strict: true,
-    });
-    return {
-      flags: parsed.values,
-      values: parsed.values,
-      positional: parsed.positionals,
-    };
+    return nodeParseArgs({ args, options, allowPositionals: true, strict: true });
   } catch (error) {
     if (error.code?.startsWith('ERR_PARSE_ARGS_')) {
       throw usageError(error.message);
@@ -490,8 +367,4 @@ function usageError(message) {
   const error = new Error(message);
   error.exitCode = 64;
   return error;
-}
-
-export function projectRoot() {
-  return dirname(dirname(fileURLToPath(import.meta.url)));
 }

@@ -11,10 +11,6 @@ export function isMacOS(platform = process.platform) {
   return platform === 'darwin';
 }
 
-export function isLinux(platform = process.platform) {
-  return platform === 'linux';
-}
-
 export function getLaunchdDomain(uid = typeof process.getuid === 'function' ? process.getuid() : 501) {
   return `gui/${uid}`;
 }
@@ -35,10 +31,7 @@ export function getDefaultLogsDir(homeDir = homedir()) {
 }
 
 export function getSetupCommand({ platform = process.platform, scriptPath } = {}) {
-  if (isMacOS(platform)) {
-    return scriptPath;
-  }
-  return `pkexec ${scriptPath}`;
+  return isMacOS(platform) ? scriptPath : `pkexec ${scriptPath}`;
 }
 
 export function getBrowserOpenCommand(platform = process.platform) {

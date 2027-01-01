@@ -3,8 +3,19 @@ import { join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { exists, isDirectory, isFile, isInsideDirectory } from './fs-utils.js';
 
+const nodeServerSpec = (name, label, deps) => ({
+  name,
+  label,
+  configs: [],
+  deps,
+  runtimeDepsOnly: true,
+  envKeys: ['PORT'],
+  defaultPort: 3000,
+  builds: [{ mode: 'service', fromStartScript: true }],
+});
+
 // Each framework's `builds` array is evaluated in exact declaration order during auto-detection.
-const FRAMEWORK_SPECS = [
+export const FRAMEWORK_SPECS = [
   {
     name: 'nuxt',
     label: 'Nuxt',
@@ -63,58 +74,12 @@ const FRAMEWORK_SPECS = [
     deps: ['vite'],
     envKeys: ['PORT'],
     defaultPort: 5173,
-    builds: [
-      { mode: 'static', dir: 'dist', spa: true },
-    ],
+    builds: [{ mode: 'static', dir: 'dist', spa: true }],
   },
-  {
-    name: 'hono',
-    label: 'Hono',
-    configs: [],
-    deps: ['hono', '@hono/node-server'],
-    runtimeDepsOnly: true,
-    envKeys: ['PORT'],
-    defaultPort: 3000,
-    builds: [
-      { mode: 'service', fromStartScript: true },
-    ],
-  },
-  {
-    name: 'express',
-    label: 'Express',
-    configs: [],
-    deps: ['express'],
-    runtimeDepsOnly: true,
-    envKeys: ['PORT'],
-    defaultPort: 3000,
-    builds: [
-      { mode: 'service', fromStartScript: true },
-    ],
-  },
-  {
-    name: 'fastify',
-    label: 'Fastify',
-    configs: [],
-    deps: ['fastify'],
-    runtimeDepsOnly: true,
-    envKeys: ['PORT'],
-    defaultPort: 3000,
-    builds: [
-      { mode: 'service', fromStartScript: true },
-    ],
-  },
-  {
-    name: 'koa',
-    label: 'Koa',
-    configs: [],
-    deps: ['koa'],
-    runtimeDepsOnly: true,
-    envKeys: ['PORT'],
-    defaultPort: 3000,
-    builds: [
-      { mode: 'service', fromStartScript: true },
-    ],
-  },
+  nodeServerSpec('hono', 'Hono', ['hono', '@hono/node-server']),
+  nodeServerSpec('express', 'Express', ['express']),
+  nodeServerSpec('fastify', 'Fastify', ['fastify']),
+  nodeServerSpec('koa', 'Koa', ['koa']),
 ];
 
 const FRAMEWORK_LABELS = new Map(FRAMEWORK_SPECS.map((spec) => [spec.name, spec.label]));
@@ -127,6 +92,16 @@ const FALLBACK_SERVICE_BUILDS = [
   ...FRAMEWORK_SPECS.flatMap((spec) => spec.builds.filter((b) => b.mode === 'service' && !b.marker && !b.fromStartScript)),
   { mode: 'service', fromStartScript: true },
 ];
+
+const DISALLOWED_NODE_FLAGS = new Set([
+  '-e', '--eval', '-p', '--print', '-c', '--check',
+  '-i', '--interactive', '-v', '--version', '-h', '--help',
+  '--run', '--test',
+]);
+const NODE_VALUE_FLAGS = new Set([
+  '-r', '--require', '--import', '--loader', '-C', '--conditions',
+  '--env-file', '--env-file-if-exists',
+]);
 
 export const WEB_FRAMEWORK_NAMES = new Set(FRAMEWORK_SPECS.map((spec) => spec.name));
 
@@ -141,13 +116,13 @@ export function prettyDriver(driver) {
   if (driver === 'proxy') {
     return 'Proxy';
   }
-  if (driver === 'service' || driver === 'ssr') {
+  if (driver === 'service') {
     return 'Managed Service';
   }
   if (driver === 'static' || driver === 'static-public' || driver === 'static-dist') {
     return 'Static Site';
   }
-  const serviceMatch = driver.match(/^(.+)-(?:service|ssr)$/);
+  const serviceMatch = driver.match(/^(.+)-service$/);
   if (serviceMatch) {
     const label = FRAMEWORK_LABELS.get(serviceMatch[1]);
     return label ? `${label} Service` : driver;
@@ -190,11 +165,9 @@ export function normalizeProxyTarget(value) {
   } catch {
     throw new Error(`Invalid proxy URL: ${value}`);
   }
-
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`Unsupported proxy protocol: ${parsed.protocol}`);
   }
-
   return parsed.origin;
 }
 
@@ -204,26 +177,20 @@ export async function resolveTarget(projectDir, options = {}) {
     port,
     target,
     staticMode = false,
-    serviceMode: explicitServiceMode,
-    ssrMode = false,
+    serviceMode = false,
     root,
   } = options;
-  const serviceMode = Boolean(explicitServiceMode ?? ssrMode);
 
   const explicitProxy = proxy ?? (port !== undefined ? String(port) : undefined) ?? (isProxyTarget(target) ? target : undefined);
   if (explicitProxy !== undefined) {
     if (staticMode || root || serviceMode) {
-      const error = new Error('Cannot combine proxy options (--proxy/--port) with static (--static/--root) or managed service (--service) options.');
-      error.statusCode = 400;
-      throw error;
+      throw badRequest('Cannot combine proxy options (--proxy/--port) with static (--static/--root) or managed service (--service) options.');
     }
     return { driver: 'proxy', mode: 'proxy', upstream: normalizeProxyTarget(explicitProxy) };
   }
 
   if (serviceMode && (staticMode || root)) {
-    const error = new Error('Cannot combine --service with static options (--static/--root).');
-    error.statusCode = 400;
-    throw error;
+    throw badRequest('Cannot combine --service with static options (--static/--root).');
   }
 
   if (root) {
@@ -236,7 +203,6 @@ export async function resolveTarget(projectDir, options = {}) {
   if (serviceMode) {
     return resolveExplicitService(projectDir, framework, pkg);
   }
-
   if (staticMode) {
     return resolveExplicitStatic(projectDir, framework);
   }
@@ -255,12 +221,12 @@ export async function resolveTarget(projectDir, options = {}) {
     return { driver: framework.name, mode: 'proxy', upstream: `http://localhost:${detectedPort}` };
   }
 
-  const hasRootIndex = await exists(join(projectDir, 'index.html'));
-  if (!hasRootIndex && await exists(join(projectDir, 'public', 'index.html'))) {
-    return { driver: 'static-public', mode: 'static', documentRoot: join(projectDir, 'public') };
-  }
-  if (!hasRootIndex && await exists(join(projectDir, 'dist', 'index.html'))) {
-    return { driver: 'static-dist', mode: 'static', documentRoot: join(projectDir, 'dist') };
+  if (!await exists(join(projectDir, 'index.html'))) {
+    for (const subdir of ['public', 'dist']) {
+      if (await exists(join(projectDir, subdir, 'index.html'))) {
+        return { driver: `static-${subdir}`, mode: 'static', documentRoot: join(projectDir, subdir) };
+      }
+    }
   }
   return { driver: 'static', mode: 'static', documentRoot: projectDir };
 }
@@ -272,11 +238,7 @@ async function resolveExplicitService(projectDir, framework, pkg) {
 
   if (framework && serviceBuilds.length === 0) {
     const staticDir = framework.builds.find((b) => b.mode === 'static')?.dir ?? 'dist';
-    const error = new Error(
-      `${framework.name} produces a static build (${staticDir}). Use --static or auto-detect instead of --service.`,
-    );
-    error.statusCode = 400;
-    throw error;
+    throw badRequest(`${framework.name} produces a static build (${staticDir}). Use --static or auto-detect instead of --service.`);
   }
 
   for (const build of serviceBuilds) {
@@ -289,9 +251,7 @@ async function resolveExplicitService(projectDir, framework, pkg) {
   const expected = serviceBuilds
     .map((b) => (b.fromStartScript ? 'package.json "start": "node <entry>"' : (b.marker ?? b.entry)))
     .join(' or ');
-  const error = new Error(`Managed service entrypoint not found (${expected}). Build the project first (e.g. "pnpm build").`);
-  error.statusCode = 400;
-  throw error;
+  throw badRequest(`Managed service entrypoint not found (${expected}). Build the project first (e.g. "pnpm build").`);
 }
 
 async function resolveExplicitStatic(projectDir, framework) {
@@ -356,9 +316,8 @@ async function detectFramework(projectDir, pkg) {
     if (spec.requiredDeps && !spec.requiredDeps.every((dep) => dep in depPool)) {
       continue;
     }
-    const hasConfig = spec.configs.length > 0 && await anyExists(spec.configs.map((file) => join(projectDir, file)));
     const hasDep = spec.deps.some((dep) => dep in depPool);
-    if (hasConfig || hasDep) {
+    if (hasDep || await anyExists(spec.configs.map((file) => join(projectDir, file)))) {
       return spec;
     }
   }
@@ -368,15 +327,21 @@ async function detectFramework(projectDir, pkg) {
 async function detectProjectPort(projectDir, pkg, envKeys, defaultPort) {
   for (const script of [pkg?.scripts?.dev, pkg?.scripts?.start]) {
     if (typeof script === 'string') {
-      const scriptPort = parsePortFromScript(script);
-      if (scriptPort !== undefined) {
-        return scriptPort;
+      const match = script.match(/(?:--port(?:=|\s+)|-p(?:=|\s+)|\bPORT=)(\d{1,5})\b/);
+      const value = match ? Number(match[1]) : 0;
+      if (value >= 1 && value <= 65535) {
+        return value;
       }
     }
   }
 
   for (const envFile of ['.env.local', '.env']) {
-    const envVars = await readEnvFile(join(projectDir, envFile));
+    let envVars;
+    try {
+      envVars = parseEnv(await readFile(join(projectDir, envFile), 'utf8'));
+    } catch {
+      continue;
+    }
     for (const key of envKeys) {
       if (envVars[key] && /^\d+$/.test(envVars[key])) {
         return parsePort(envVars[key]);
@@ -387,172 +352,55 @@ async function detectProjectPort(projectDir, pkg, envKeys, defaultPort) {
   return defaultPort;
 }
 
-const DISALLOWED_NODE_FLAGS = new Set([
-  '-e', '--eval',
-  '-p', '--print',
-  '-c', '--check',
-  '-i', '--interactive',
-  '-v', '--version',
-  '-h', '--help',
-  '--run',
-  '--test',
-]);
-
-const NODE_FLAGS_WITH_VALUE = new Set([
-  '-r', '--require',
-  '--import',
-  '--loader', '--experimental-loader',
-  '-C', '--conditions',
-  '--env-file', '--env-file-if-exists',
-  '--watch-path',
-  '--max-old-space-size',
-  '--input-type',
-  '--redirect-warnings',
-  '--title',
-  '--cpu-prof-dir', '--heap-prof-dir', '--diagnostic-dir',
-]);
-
 function parseNodeStartScript(script) {
   if (typeof script !== 'string') {
     return null;
   }
   const trimmed = script.trim();
-  if (!trimmed || /[;&|<>`\r\n\0]|\$(?:\{|\(|[A-Za-z_])/.test(trimmed)) {
+  if (!trimmed || /[;&|<>`'"\r\n\0]|\$/.test(trimmed)) {
     return null;
   }
 
-  const tokens = tokenizeCommand(trimmed);
-  if (!tokens || tokens.length === 0) {
-    return null;
-  }
-
+  const tokens = trimmed.split(/\s+/);
   let idx = 0;
-  while (idx < tokens.length && tokens[idx] === 'NODE_ENV=production') {
+  while (tokens[idx] === 'NODE_ENV=production') {
     idx += 1;
   }
-
   if (tokens[idx] !== 'node') {
     return null;
   }
   idx += 1;
 
   const nodeArgs = [];
-  while (idx < tokens.length) {
+  while (idx < tokens.length && tokens[idx].startsWith('-')) {
     const token = tokens[idx];
     if (token === '--') {
       idx += 1;
       break;
     }
-    if (!token.startsWith('-')) {
-      break;
-    }
-
     const eqIndex = token.indexOf('=');
     const flagName = eqIndex >= 0 ? token.slice(0, eqIndex) : token;
     if (DISALLOWED_NODE_FLAGS.has(flagName)) {
       return null;
     }
 
-    if (eqIndex < 0 && NODE_FLAGS_WITH_VALUE.has(flagName)) {
-      if (idx + 1 >= tokens.length) {
-        return null;
-      }
-      const flagValue = tokens[idx + 1];
-      if (!isRedundantEnvFlag(flagName, flagValue)) {
-        nodeArgs.push(token, flagValue);
-      }
-      idx += 2;
-    } else {
-      const flagValue = eqIndex >= 0 ? token.slice(eqIndex + 1) : null;
-      if (!isRedundantEnvFlag(flagName, flagValue)) {
-        nodeArgs.push(token);
-      }
-      idx += 1;
+    const takesNext = eqIndex < 0 && NODE_VALUE_FLAGS.has(flagName);
+    if (takesNext && idx + 1 >= tokens.length) {
+      return null;
     }
+    const flagValue = takesNext ? tokens[idx + 1] : (eqIndex >= 0 ? token.slice(eqIndex + 1) : null);
+    const isRedundantEnv =
+      (flagName === '--env-file' || flagName === '--env-file-if-exists') &&
+      (flagValue === '.env' || flagValue === '.env.local');
+
+    if (!isRedundantEnv) {
+      nodeArgs.push(...(takesNext ? [token, flagValue] : [token]));
+    }
+    idx += takesNext ? 2 : 1;
   }
 
   const entry = tokens[idx];
-  if (!entry) {
-    return null;
-  }
-
-  return {
-    entry,
-    nodeArgs,
-    args: tokens.slice(idx + 1),
-  };
-}
-
-function isRedundantEnvFlag(flagName, value) {
-  return (
-    (flagName === '--env-file-if-exists' || flagName === '--env-file') &&
-    (value === '.env' || value === '.env.local')
-  );
-}
-
-function tokenizeCommand(command) {
-  const tokens = [];
-  let current = '';
-  let inSingle = false;
-  let inDouble = false;
-  let hasToken = false;
-
-  for (let i = 0; i < command.length; i += 1) {
-    const ch = command[i];
-    if (inSingle) {
-      if (ch === '\'') {
-        inSingle = false;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-    if (inDouble) {
-      if (ch === '"') {
-        inDouble = false;
-      } else if (ch === '\\' && i + 1 < command.length && (command[i + 1] === '"' || command[i + 1] === '\\')) {
-        current += command[i + 1];
-        i += 1;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (hasToken) {
-        tokens.push(current);
-        current = '';
-        hasToken = false;
-      }
-      continue;
-    }
-    if (ch === '\'') {
-      inSingle = true;
-      hasToken = true;
-      continue;
-    }
-    if (ch === '"') {
-      inDouble = true;
-      hasToken = true;
-      continue;
-    }
-    if (ch === '\\' && i + 1 < command.length) {
-      current += command[i + 1];
-      hasToken = true;
-      i += 1;
-      continue;
-    }
-    current += ch;
-    hasToken = true;
-  }
-
-  if (inSingle || inDouble) {
-    return null;
-  }
-  if (hasToken) {
-    tokens.push(current);
-  }
-  return tokens;
+  return entry ? { entry, nodeArgs, args: tokens.slice(idx + 1) } : null;
 }
 
 async function resolveStartEntry(projectDir, rawEntry, pkg) {
@@ -583,15 +431,6 @@ async function resolveStartEntry(projectDir, rawEntry, pkg) {
   return null;
 }
 
-function parsePortFromScript(script) {
-  const match = script.match(/(?:--port(?:=|\s+)|-p(?:=|\s+)|\bPORT=)(\d{1,5})\b/);
-  if (!match) {
-    return undefined;
-  }
-  const value = Number(match[1]);
-  return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : undefined;
-}
-
 function parsePort(value) {
   const port = Number(value);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -600,19 +439,17 @@ function parsePort(value) {
   return port;
 }
 
+function badRequest(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
+}
+
 async function readPackageJson(projectDir) {
   try {
     return JSON.parse(await readFile(join(projectDir, 'package.json'), 'utf8'));
   } catch {
     return null;
-  }
-}
-
-async function readEnvFile(filePath) {
-  try {
-    return parseEnv(await readFile(filePath, 'utf8'));
-  } catch {
-    return {};
   }
 }
 
@@ -624,10 +461,3 @@ async function anyExists(paths) {
   }
   return false;
 }
-
-export { FRAMEWORK_SPECS };
-export const internals = {
-  parsePortFromScript,
-  parseNodeStartScript,
-  FRAMEWORK_SPECS,
-};

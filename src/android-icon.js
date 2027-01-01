@@ -1,5 +1,6 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isDirectory, isInsideDirectory } from './fs-utils.js';
 
 const ANDROID_RES_DIRS = ['app/src/main/res', 'src/main/res'];
 const ANDROID_ADAPTIVE_FILES = [
@@ -267,57 +268,48 @@ function convertPathTag(attrs, inner, defs, idPrefix, nextGradId) {
 export function convertAndroidVectorXml(rawXml, idPrefix) {
   const xml = stripXmlComments(rawXml);
   const defs = [];
-  const stack = [[]];
+  const root = { transform: '', elements: [] };
+  const stack = [root];
   let gradCounter = 0;
   let pathCount = 0;
   const nextGradId = () => gradCounter++;
+
+  const closeGroup = () => {
+    const group = stack.pop();
+    const children = group.elements.join('');
+    if (!children) {
+      return;
+    }
+    const transformAttr = group.transform ? ` transform="${escapeXmlAttr(group.transform)}"` : '';
+    stack.at(-1).elements.push(`<g${transformAttr}>${children}</g>`);
+  };
 
   const tokenRegex = /<group\b([^>]*?)>|<\/group>|<path\b([\s\S]*?)(?:\/>|>([\s\S]*?)<\/path>)/g;
   for (const match of xml.matchAll(tokenRegex)) {
     if (match[0] === '</group>') {
       if (stack.length > 1) {
-        const group = stack.pop();
-        const children = group.elements.join('');
-        if (children) {
-          const transformAttr = group.transform ? ` transform="${escapeXmlAttr(group.transform)}"` : '';
-          const parent = stack.at(-1);
-          (Array.isArray(parent) ? parent : parent.elements).push(`<g${transformAttr}>${children}</g>`);
-        }
+        closeGroup();
       }
       continue;
     }
 
     if (match[1] !== undefined) {
-      stack.push({
-        transform: buildGroupTransform(match[1]),
-        elements: [],
-      });
+      stack.push({ transform: buildGroupTransform(match[1]), elements: [] });
       continue;
     }
 
     const svgPath = convertPathTag(match[2] ?? '', match[3] ?? '', defs, idPrefix, nextGradId);
     if (svgPath) {
-      const current = stack.at(-1);
-      (Array.isArray(current) ? current : current.elements).push(svgPath);
+      stack.at(-1).elements.push(svgPath);
       pathCount += 1;
     }
   }
 
   while (stack.length > 1) {
-    const group = stack.pop();
-    const children = group.elements.join('');
-    if (children) {
-      const transformAttr = group.transform ? ` transform="${escapeXmlAttr(group.transform)}"` : '';
-      const parent = stack.at(-1);
-      (Array.isArray(parent) ? parent : parent.elements).push(`<g${transformAttr}>${children}</g>`);
-    }
+    closeGroup();
   }
 
-  if (pathCount === 0) {
-    return null;
-  }
-
-  return { defs, body: stack[0].join('') };
+  return pathCount === 0 ? null : { defs, body: root.elements.join('') };
 }
 
 export async function renderAndroidAdaptiveIcon(resDir, rawAdaptiveXml) {
@@ -356,11 +348,7 @@ export async function findAndroidLauncherIcon(resolvedDir, resolveSafeImage) {
     let resolvedRes;
     try {
       resolvedRes = await realpath(resDir);
-      const rel = relative(resolvedDir, resolvedRes);
-      if (rel.startsWith('..') || rel.split(sep)[0] === '..') {
-        continue;
-      }
-      if (!(await stat(resolvedRes)).isDirectory()) {
+      if (!isInsideDirectory(resolvedRes, resolvedDir) || !await isDirectory(resolvedRes)) {
         continue;
       }
     } catch {

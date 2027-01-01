@@ -116,13 +116,7 @@ async function handleRequest(req, res, ctx) {
 
   if (isGetOrHead && pathname === '/favicon.svg') {
     const svg = await readFile(join(WEB_DIR, 'favicon.svg'));
-    res.writeHead(200, {
-      ...SECURITY_HEADERS,
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Content-Type': 'image/svg+xml; charset=utf-8',
-      'Cache-Control': 'max-age=300',
-    });
-    res.end(method === 'HEAD' ? undefined : svg);
+    sendSandboxedAsset(res, method, svg, 'image/svg+xml; charset=utf-8');
     return;
   }
 
@@ -137,15 +131,7 @@ async function handleRequest(req, res, ctx) {
     const bytes = favicon.svgBody
       ? Buffer.from(favicon.svgBody, 'utf8')
       : await readFile(favicon.path);
-    res.writeHead(200, {
-      // WHY: sandboxed CSP prevents embedded scripts inside untrusted project SVGs from running.
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
-      'Content-Type': favicon.contentType,
-      'Cache-Control': 'max-age=300',
-    });
-    res.end(method === 'HEAD' ? undefined : bytes);
+    sendSandboxedAsset(res, method, bytes, favicon.contentType);
     return;
   }
 
@@ -166,7 +152,7 @@ async function handleRequest(req, res, ctx) {
   if (method === 'GET' && pathname === '/api/state') {
     const config = loadConfig(ctx.configFile);
     const scanDirs = ctx.fixedScanDirs ?? config.resolvedScanDirs;
-    const tld = ctx.vhost.tld ?? config.tld;
+    const tld = activeTld;
     const [rawSites, launchers, checks] = await Promise.all([
       ctx.vhost.listSites(),
       ctx.getAvailableLaunchers({ configFile: ctx.configFile }),
@@ -516,6 +502,17 @@ function formatVhostError(error) {
     return `${msg}. Run setup first: ${SETUP_COMMAND}`;
   }
   return msg;
+}
+
+function sendSandboxedAsset(res, method, bytes, contentType, cacheControl = 'max-age=300') {
+  res.writeHead(200, {
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Type': contentType,
+    'Cache-Control': cacheControl,
+  });
+  res.end(method === 'HEAD' ? undefined : bytes);
 }
 
 function sendJson(res, status, data) {

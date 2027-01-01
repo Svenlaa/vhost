@@ -1,6 +1,7 @@
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
-import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, join, relative, resolve } from 'node:path';
 import { findAndroidLauncherIcon } from './android-icon.js';
+import { isInsideDirectory } from './fs-utils.js';
 
 const FAVICON_MIME_TYPES = {
   '.svg': 'image/svg+xml; charset=utf-8',
@@ -87,8 +88,7 @@ async function resolveSafeImage(resolvedDir, candidatePath) {
       return null;
     }
     const realCandidate = await realpath(candidatePath);
-    const rel = relative(resolvedDir, realCandidate);
-    if (rel === '' || rel.startsWith('..') || rel.split(sep)[0] === '..') {
+    if (!isInsideDirectory(realCandidate, resolvedDir, { allowSame: false })) {
       return null;
     }
     const ext = extname(realCandidate).toLowerCase();

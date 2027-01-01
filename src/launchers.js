@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process';
 import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { expandHome, loadConfig } from './config.js';
+import { isInsideDirectory } from './fs-utils.js';
 
 const ALLOWED_ACTIONS = new Set(['ide', 'agy', 'terminal', 'files']);
 
@@ -17,7 +18,6 @@ const BINARY_CANDIDATES = {
     'codium',
     'subl',
   ],
-  // WHY: `agy` opens the Antigravity desktop AppImage GUI, not the `agy` CLI in a terminal.
   agy: [
     join(homedir(), 'Applications', 'antigravity_app.appimage'),
     'antigravity-app',
@@ -135,11 +135,6 @@ export async function describeLaunchers(options = {}) {
   };
 }
 
-function isInsideDirectory(candidate, baseDir) {
-  const rel = relative(baseDir, candidate);
-  return rel === '' || (rel.split(sep)[0] !== '..' && !rel.startsWith('..'));
-}
-
 export async function validateLaunchDirectory(targetPath, allowedRoot = homedir()) {
   if (!targetPath || typeof targetPath !== 'string') {
     const error = new Error('Target directory path is required');
@@ -193,14 +188,11 @@ export async function launchAction(action, targetPath, options = {}) {
       bin = commands.ide;
       args = [dirPath];
       break;
-    case 'agy':
-      // WHY: AppImage builds need --no-sandbox and DESKTOPINTEGRATION=1 to launch cleanly detached.
+    case 'agy': {
       bin = commands.agy;
-      args = bin && bin.toLowerCase().endsWith('.appimage')
-        ? ['--no-sandbox', dirPath]
-        : [dirPath];
-      env = { ...process.env, DESKTOPINTEGRATION: '1' };
+      ({ args, env } = buildAntigravityAppLaunch(bin, dirPath));
       break;
+    }
     case 'terminal':
       bin = commands.terminal;
       args = bin ? terminalArgsFor(bin, dirPath) : [];
@@ -233,6 +225,14 @@ export async function launchAction(action, targetPath, options = {}) {
   }
 
   return { launched: true, action, path: dirPath, command: bin };
+}
+
+function buildAntigravityAppLaunch(bin, dirPath) {
+  const isAppImage = Boolean(bin && bin.toLowerCase().endsWith('.appimage'));
+  return {
+    args: isAppImage ? ['--no-sandbox', dirPath] : [dirPath],
+    env: { ...process.env, DESKTOPINTEGRATION: '1' },
+  };
 }
 
 export { ALLOWED_ACTIONS, BINARY_CANDIDATES, terminalArgsFor };

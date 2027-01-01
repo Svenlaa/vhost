@@ -345,7 +345,6 @@ install_packages() {
   esac
 }
 
-# WHY: install only from official default distro repositories (never add COPR/third-party repos automatically).
 echo "==> Installing required packages from default distro repositories..."
 install_packages
 
@@ -372,9 +371,11 @@ net.ipv4.ip_unprivileged_port_start=80
 EOF
 sysctl -w net.ipv4.ip_unprivileged_port_start=80 >/dev/null
 
-# WHY: use global-scope 198.18.53.1/32 (not link-local 169.254.x.x) — systemd-resolved leaves
-# `Current Scopes: none` on link-local dummy interfaces, breaking *.tld DNS resolution.
-echo "==> Configuring dnsmasq wildcard DNS for *.${VHOST_TLD} on 127.0.0.2 and 198.18.53.1..."
+LOOPBACK_DNS_IP="127.0.0.2"
+# Global-scope RFC 2544 address (not link-local) so systemd-resolved activates DNS scope on testdns0.
+GLOBAL_DNS_IP="198.18.53.1"
+
+echo "==> Configuring dnsmasq wildcard DNS for *.${VHOST_TLD} on ${LOOPBACK_DNS_IP} and ${GLOBAL_DNS_IP}..."
 cat >/etc/systemd/system/dnsmasq-test-tld.service <<EOF
 [Unit]
 Description=Wildcard DNS resolver for *.${VHOST_TLD} domains
@@ -383,7 +384,7 @@ Before=nss-lookup.target
 
 [Service]
 Type=simple
-ExecStart=${DNSMASQ_BIN} --keep-in-foreground --conf-file=/dev/null --port=53 --listen-address=127.0.0.2 --listen-address=198.18.53.1 --bind-dynamic --no-resolv --no-hosts --domain-needed --bogus-priv --address=/.${VHOST_TLD}/127.0.0.1 --address=/.${VHOST_TLD}/::1 --user=${DNSMASQ_USER}
+ExecStart=${DNSMASQ_BIN} --keep-in-foreground --conf-file=/dev/null --port=53 --listen-address=${LOOPBACK_DNS_IP} --listen-address=${GLOBAL_DNS_IP} --bind-dynamic --no-resolv --no-hosts --domain-needed --bogus-priv --address=/.${VHOST_TLD}/127.0.0.1 --address=/.${VHOST_TLD}/::1 --user=${DNSMASQ_USER}
 Restart=on-failure
 
 [Install]
@@ -394,13 +395,13 @@ systemctl daemon-reload
 systemctl enable --now dnsmasq-test-tld.service
 systemctl restart dnsmasq-test-tld.service
 
-echo "==> Routing ~${VHOST_TLD} DNS queries to 198.18.53.1..."
+echo "==> Routing ~${VHOST_TLD} DNS queries to ${GLOBAL_DNS_IP}..."
 if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager; then
   if nmcli connection show test-tld-dns >/dev/null 2>&1; then
     nmcli connection modify test-tld-dns \
       ipv4.method manual \
-      ipv4.addresses 198.18.53.1/32 \
-      ipv4.dns 198.18.53.1 \
+      ipv4.addresses ${GLOBAL_DNS_IP}/32 \
+      ipv4.dns ${GLOBAL_DNS_IP} \
       ipv4.dns-search "~${VHOST_TLD}" \
       ipv4.never-default yes \
       ipv6.method disabled \
@@ -411,8 +412,8 @@ if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManage
       con-name test-tld-dns \
       ifname testdns0 \
       ipv4.method manual \
-      ipv4.addresses 198.18.53.1/32 \
-      ipv4.dns 198.18.53.1 \
+      ipv4.addresses ${GLOBAL_DNS_IP}/32 \
+      ipv4.dns ${GLOBAL_DNS_IP} \
       ipv4.dns-search "~${VHOST_TLD}" \
       ipv4.never-default yes \
       ipv6.method disabled \
@@ -432,8 +433,8 @@ EOF
 Name=testdns0
 
 [Network]
-Address=198.18.53.1/32
-DNS=198.18.53.1
+Address=${GLOBAL_DNS_IP}/32
+DNS=${GLOBAL_DNS_IP}
 Domains=~${VHOST_TLD}
 DefaultRouteOnDevice=no
 IPv6AcceptRA=no
@@ -442,7 +443,7 @@ EOF
   networkctl reconfigure testdns0 >/dev/null 2>&1 || true
 else
   echo "WARNING: Neither NetworkManager nor systemd-networkd is active." >&2
-  echo "         Configure your resolver to route ~${VHOST_TLD} queries to 198.18.53.1." >&2
+  echo "         Configure your resolver to route ~${VHOST_TLD} queries to ${GLOBAL_DNS_IP}." >&2
 fi
 resolvectl flush-caches >/dev/null 2>&1 || true
 

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { getSetupScriptPath } from './config.js';
@@ -481,10 +481,6 @@ function usageError(message) {
   const error = new Error(message);
   error.exitCode = 64;
   return error;
-}
-
-function basename(path) {
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? 'site';
 }
 
 export function projectRoot() {

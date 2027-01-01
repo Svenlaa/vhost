@@ -22,9 +22,8 @@ export function ssrUnitName(serverName) {
   return `vhost-ssr-${slug}.service`;
 }
 
-export async function findNodeBinary(env = process.env) {
-  // WHY: prefer the stable PATH symlink without realpath() — process.execPath can point into a
-  // version-pinned pnpm store directory that breaks systemd units after a Node upgrade.
+export async function findStableNodePath(env = process.env) {
+  // Prefer the PATH symlink without realpath() so version-pinned pnpm store upgrades don't break units.
   const candidates = [];
   if (typeof env.PATH === 'string' && env.PATH) {
     for (const dir of env.PATH.split(delimiter)) {
@@ -122,8 +121,6 @@ export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArg
     '[Service]',
     'Type=simple',
     `WorkingDirectory=${quoteSystemdArg(projectRoot)}`,
-    // WHY: systemd Environment= takes precedence over Node --env-file-if-exists, so the allocated loopback
-    // PORT/NITRO_PORT/HOSTNAME and SvelteKit ORIGIN cannot be overridden by a project's .env file.
     'Environment=NODE_ENV=production',
     'Environment=HOST=127.0.0.1',
     'Environment=HOSTNAME=127.0.0.1',
@@ -160,7 +157,7 @@ export class SsrServiceManager {
   }
 
   async installAndStart({ serverName, projectRoot, ssrEntry, ssrArgs = [], port, ssl = true, unitName = ssrUnitName(serverName) }) {
-    const nodeBin = this.nodeBin ?? await findNodeBinary();
+    const nodeBin = this.nodeBin ?? await findStableNodePath();
     const content = renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArgs, port, ssl, nodeBin });
     await mkdir(this.systemdUserDir, { recursive: true });
     await writeFile(this.unitPath(unitName), content, 'utf8');
@@ -214,3 +211,5 @@ export class SsrServiceManager {
     await this.runner('journalctl', args);
   }
 }
+
+export { findStableNodePath as findNodeBinary };

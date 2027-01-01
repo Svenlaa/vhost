@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { DEFAULT_TLD, loadConfig } from './config.js';
 import { WEB_FRAMEWORK_NAMES, prettyDriver, resolveTarget } from './drivers.js';
 import { buildFaviconUrl, findProjectFavicon } from './favicons.js';
+import { exists } from './fs-utils.js';
 
 const execFileAsync = promisify(execFile);
 const SELF_ROOT = resolve(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -261,15 +262,6 @@ async function hasPackageBin(pkgPath) {
   try {
     const parsed = JSON.parse(await readFile(pkgPath, 'utf8'));
     return Boolean(parsed?.bin);
-  } catch {
-    return false;
-  }
-}
-
-async function exists(path) {
-  try {
-    await stat(path);
-    return true;
   } catch {
     return false;
   }

@@ -634,10 +634,7 @@ function buildSiteRow(site, index) {
   const row = createEl('article', 'list-row');
   row.setAttribute('role', 'listitem');
 
-  // WHY: keep linked local sites same-tab so browser back gestures return to the dashboard
-  // (Ctrl+Click / Ctrl+Enter opens a new tab; _blank is reserved for external Git links).
-  const main = createEl('a', 'row-main row-main-link');
-  main.href = site.url;
+  const main = createSameTabLink(site.url, 'row-main row-main-link');
   const iconWrap = createItemIconWrap(site);
 
   const info = createEl('div', 'row-info');
@@ -825,11 +822,8 @@ function buildOtherProjectRow(project, index) {
   row.setAttribute('role', 'listitem');
 
   const main = project.builtinUrl
-    ? createEl('a', 'row-main row-main-link')
+    ? createSameTabLink(project.builtinUrl, 'row-main row-main-link')
     : createEl('div', 'row-main');
-  if (project.builtinUrl) {
-    main.href = project.builtinUrl;
-  }
   const iconWrap = createItemIconWrap(project);
 
   const info = createEl('div', 'row-info');
@@ -913,14 +907,27 @@ function appendPrimaryActionButtons(container, dirPath, repoWebUrl) {
   }
 
   if (repoWebUrl) {
-    const gitLink = createEl('a', 'act-btn');
-    gitLink.href = repoWebUrl;
-    gitLink.target = '_blank';
-    gitLink.rel = 'noopener noreferrer';
-    gitLink.title = 'Open Git repository';
+    const gitLink = createExternalLink(repoWebUrl, 'act-btn', 'Open Git repository');
     gitLink.append(createIcon('i-git-repo'), createEl('span', '', 'Git'));
     container.append(gitLink);
   }
+}
+
+function createSameTabLink(href, className) {
+  const link = createEl('a', className);
+  link.href = href;
+  return link;
+}
+
+function createExternalLink(href, className, title) {
+  const link = createEl('a', className);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  if (title) {
+    link.title = title;
+  }
+  return link;
 }
 
 function createActionButton(symbolId, label, toneClass, title, disabled = false) {

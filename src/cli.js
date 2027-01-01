@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getSetupScriptPath } from './config.js';
 import { isProxyTarget } from './drivers.js';
 import { startDashboardServer } from './server.js';
 import { Vhost } from './vhost.js';
@@ -261,7 +262,7 @@ async function doctor(vhost, args, globalOptions) {
   }
 
   if (!allOk) {
-    const scriptPath = join(projectRoot(), 'scripts', 'setup-fedora.sh');
+    const scriptPath = getSetupScriptPath();
     console.log(`\nRun to finish system setup:\n  pkexec ${scriptPath}`);
     process.exitCode = 1;
   }
@@ -309,7 +310,7 @@ async function setup(args) {
     throw usageError('Usage: vhost setup');
   }
 
-  const scriptPath = join(projectRoot(), 'scripts', 'setup-fedora.sh');
+  const scriptPath = getSetupScriptPath();
   const elevator = process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? 'pkexec' : 'sudo';
   await new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(elevator, [scriptPath], { stdio: 'inherit' });

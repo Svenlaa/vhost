@@ -6,22 +6,24 @@ Zero runtime dependencies (Node.js ≥ 18). Zero PHP assumptions. Works out of t
 
 ---
 
-## Quick Start (Fedora)
+## Quick Start
 
 ```sh
 git clone https://github.com/Svenlaa/vhost.git
 cd vhost
-pkexec ./scripts/setup-fedora.sh   # or: sudo ./scripts/setup-fedora.sh
+pkexec ./scripts/setup.sh   # or: sudo ./scripts/setup.sh
 ```
 
-The setup script is idempotent and automatically:
-1. Installs `caddy`, `nss-tools`, and `dnsmasq` (if missing) and disables the system `caddy.service` so it doesn't conflict with the user service.
+`scripts/setup.sh` reads `/etc/os-release` to detect your distro and version automatically (**Fedora / RHEL**, **Ubuntu / Debian**, **Arch**, and **openSUSE**), using **only official default distro repositories** (no third-party repos are ever added automatically). It is idempotent and:
+1. Installs `caddy`, `dnsmasq`, `nss-tools` (`libnss3-tools` / `nss` / `mozilla-nss-tools`), and `curl` if missing, and disables any conflicting system `caddy.service` (or default `dnsmasq.service` on Debian/Ubuntu if newly installed).
 2. Persists `net.ipv4.ip_unprivileged_port_start=80` in `/etc/sysctl.d/99-vhost-ports.conf`.
 3. Creates and enables `dnsmasq-test-tld.service` listening on `127.0.0.2:53` and `198.18.53.1:53` resolving `*.test` → `127.0.0.1` and `::1`.
-4. Adds a NetworkManager dummy interface (`test-tld-dns` / `testdns0`, `198.18.53.1/32`, `autoconnect=yes`) routing only `~test` queries via `systemd-resolved`.
+4. Routes only `~test` queries to `198.18.53.1` via NetworkManager (`test-tld-dns` / `testdns0`, `autoconnect=yes`) or `systemd-networkd` (`99-vhost-testdns.{netdev,network}`).
 5. Symlinks `bin/vhost` → `~/.local/bin/vhost`.
 6. Creates `~/.config/vhost/Caddyfile` (routing `https://vhost.test` → `127.0.0.1:2026` and importing `~/.config/vhost/vhosts.caddy`) and enables user services `vhost-dashboard.service` and `vhost-caddy.service`.
-7. Trusts Caddy's local root CA in the system trust store, Chromium/Chrome NSS DB (`~/.pki/nssdb`), and any Firefox profiles.
+7. Trusts Caddy's local root CA in your distro's system trust store, Chromium/Chrome NSS DB (`~/.pki/nssdb`), and any Firefox profiles.
+
+> **Note:** On older Ubuntu/Debian/RHEL releases where `caddy` is not shipped in the default repos, `setup.sh` stops cleanly and asks you to install Caddy manually rather than adding a third-party repository behind your back.
 
 After setup finishes, run:
 
@@ -35,9 +37,9 @@ All checks should pass, and the dashboard will be live at **https://vhost.test**
 
 ---
 
-## Setup on Other Linux Distros (Ubuntu / Debian / Arch)
+## Manual Setup Blueprint (Other Distros)
 
-The CLI and dashboard are distro-agnostic. On non-Fedora distros (or when an AI agent is setting this up manually), replicate the same 5 building blocks:
+If your distro isn't handled by `scripts/setup.sh` (or an AI agent is configuring it manually), replicate these 5 building blocks:
 
 1. **Install packages**: `caddy`, `dnsmasq`, and `nss-tools` (`libnss3-tools` on Debian/Ubuntu, `nss` on Arch). Disable the system `caddy.service` so the user-space Caddy can bind ports `80`/`443` and serve files inside `$HOME` without permission issues.
 2. **Allow unprivileged ports 80/443**:

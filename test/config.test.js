@@ -14,7 +14,7 @@ import {
 
 test('getRepoRoot and getSetupScriptPath resolve dynamically', () => {
   assert.ok(getRepoRoot().length > 0);
-  assert.equal(getSetupScriptPath(), join(getRepoRoot(), 'scripts', 'setup-fedora.sh'));
+  assert.equal(getSetupScriptPath(), join(getRepoRoot(), 'scripts', 'setup.sh'));
 });
 
 test('expandHome resolves ~ and ~/ paths', () => {

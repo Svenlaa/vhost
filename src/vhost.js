@@ -15,7 +15,12 @@ const DEFAULT_VHOSTS_FILE = join(DEFAULT_CONFIG_DIR, 'vhosts.caddy');
 const DEFAULT_CADDYFILE = join(DEFAULT_CONFIG_DIR, 'Caddyfile');
 const DEFAULT_RESTART_CMD = 'systemctl --user restart vhost-caddy.service';
 const DEFAULT_CA_CERT_FILE = join(homedir(), '.local', 'share', 'caddy', 'pki', 'authorities', 'local', 'root.crt');
-const DEFAULT_SYSTEM_CA_ANCHOR = '/etc/pki/ca-trust/source/anchors/vhost-caddy-local-ca.crt';
+const SYSTEM_CA_ANCHORS = [
+  '/etc/pki/ca-trust/source/anchors/vhost-caddy-local-ca.crt', // Fedora / RHEL
+  '/usr/local/share/ca-certificates/vhost-caddy-local-ca.crt', // Debian / Ubuntu
+  '/etc/ca-trust/source/anchors/vhost-caddy-local-ca.crt', // Arch
+  '/etc/pki/trust/anchors/vhost-caddy-local-ca.crt', // openSUSE
+];
 const DEFAULT_NSSDB_DIR = join(homedir(), '.pki', 'nssdb');
 const DEFAULT_ADMIN_URL = 'http://localhost:2019/config/';
 const DEFAULT_SETUP_SCRIPT = getSetupScriptPath();
@@ -31,7 +36,7 @@ export class Vhost {
     this.runner = options.runner ?? runCommand;
     this.quietRunner = options.quietRunner ?? runCommandQuiet;
     this.caCertFile = options.caCertFile ?? DEFAULT_CA_CERT_FILE;
-    this.systemCaAnchor = options.systemCaAnchor ?? DEFAULT_SYSTEM_CA_ANCHOR;
+    this.systemCaAnchor = options.systemCaAnchor;
     this.nssdbDir = options.nssdbDir ?? DEFAULT_NSSDB_DIR;
     this.adminUrl = options.adminUrl ?? DEFAULT_ADMIN_URL;
   }
@@ -349,12 +354,15 @@ export class Vhost {
       return this.caCertFile;
     }, fixHint));
 
-    // 8. System CA trust anchor
+    // 8. System CA trust anchor (supports Fedora, Debian/Ubuntu, Arch, openSUSE)
     checks.push(await runCheck('system-ca-trust', async () => {
-      if (!await exists(this.systemCaAnchor)) {
-        throw new Error(`missing ${this.systemCaAnchor}`);
+      const candidates = this.systemCaAnchor ? [this.systemCaAnchor] : SYSTEM_CA_ANCHORS;
+      for (const anchor of candidates) {
+        if (await exists(anchor)) {
+          return anchor;
+        }
       }
-      return this.systemCaAnchor;
+      throw new Error(`missing vhost-caddy-local-ca.crt in system trust anchors (${candidates.join(', ')})`);
     }, fixHint));
 
     // 9. Browser NSS DB trust

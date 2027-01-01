@@ -15,7 +15,7 @@ export function getRepoRoot() {
 }
 
 export function getSetupScriptPath() {
-  return join(REPO_ROOT, 'scripts', 'setup-fedora.sh');
+  return join(REPO_ROOT, 'scripts', 'setup.sh');
 }
 
 export function expandHome(value) {

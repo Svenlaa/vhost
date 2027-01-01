@@ -106,7 +106,7 @@ test('doctor prints checks and sets non-zero exitCode when failing', async () =>
     assert.equal(process.exitCode, 1);
     assert.match(output[0], /^✓ caddy/);
     assert.match(output[1], /^✗ dns-resolution/);
-    assert.match(output[2], /setup-fedora\.sh/);
+    assert.match(output[2], /setup\.sh/);
   } finally {
     process.exitCode = previousExitCode;
   }

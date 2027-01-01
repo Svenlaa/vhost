@@ -345,6 +345,7 @@ install_packages() {
   esac
 }
 
+# WHY: install only from official default distro repositories (never add COPR/third-party repos automatically).
 echo "==> Installing required packages from default distro repositories..."
 install_packages
 
@@ -371,6 +372,8 @@ net.ipv4.ip_unprivileged_port_start=80
 EOF
 sysctl -w net.ipv4.ip_unprivileged_port_start=80 >/dev/null
 
+# WHY: use global-scope 198.18.53.1/32 (not link-local 169.254.x.x) — systemd-resolved leaves
+# `Current Scopes: none` on link-local dummy interfaces, breaking *.tld DNS resolution.
 echo "==> Configuring dnsmasq wildcard DNS for *.${VHOST_TLD} on 127.0.0.2 and 198.18.53.1..."
 cat >/etc/systemd/system/dnsmasq-test-tld.service <<EOF
 [Unit]

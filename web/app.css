@@ -485,6 +485,7 @@ kbd,
   border-radius: 9px;
 }
 
+/* WHY: frameless so real favicons that draw their own border never get a double outline. */
 .kind-icon.has-favicon {
   background: transparent;
   border: 0;

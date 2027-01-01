@@ -22,6 +22,8 @@ export function ssrUnitName(serverName) {
 }
 
 export async function findNodeBinary(env = process.env) {
+  // WHY: prefer the stable PATH symlink without realpath() — process.execPath can point into a
+  // version-pinned pnpm store directory that breaks systemd units after a Node upgrade.
   const candidates = [];
   if (typeof env.PATH === 'string' && env.PATH) {
     for (const dir of env.PATH.split(delimiter)) {
@@ -101,6 +103,8 @@ export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArg
     '[Service]',
     'Type=simple',
     `WorkingDirectory=${projectRoot}`,
+    // WHY: systemd Environment= takes precedence over Node --env-file-if-exists, so the allocated loopback
+    // PORT/NITRO_PORT/HOSTNAME and SvelteKit ORIGIN cannot be overridden by a project's .env file.
     'Environment=NODE_ENV=production',
     'Environment=HOST=127.0.0.1',
     'Environment=HOSTNAME=127.0.0.1',

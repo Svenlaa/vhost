@@ -29,6 +29,8 @@ const ACTIVE_MARKER = 'vhost';
 
 export class Vhost {
   constructor(options = {}) {
+    // WHY: inject vhostsFile, caddyfile, runner, quietRunner, ssrManager, systemdUserDir, and configFile
+    // in tests so suites never touch ~/.config/vhost/ or real systemctl --user units.
     this.cwd = options.cwd ?? process.cwd();
     this.configFile = options.configFile;
     this.tld = normalizeTld(options.tld ?? process.env.VHOST_TLD ?? loadConfig(options.configFile).tld ?? DEFAULT_TLD);
@@ -400,6 +402,7 @@ export class Vhost {
       }
 
       let missing = false;
+      // WHY: for SSR sites, check projectRoot (not ssrEntry) so wiping .output during a rebuild never prunes the site.
       for (const path of pathsToCheck) {
         if (!await exists(path)) {
           missing = true;
@@ -692,6 +695,8 @@ function renderProxyDirectives(site) {
   const subdirectives = [];
 
   if (isLocalhost) {
+    // WHY: dev servers may bind either 127.0.0.1 or [::1], and Vite/Nuxt reject unknown Host headers with 403
+    // unless rewritten to localhost:<port>. SSR sites set preserveHost: true so useRequestURL()/ORIGIN use *.tld.
     subdirectives.push(
       'lb_policy first',
       'lb_try_duration 1s',
@@ -872,6 +877,8 @@ async function exists(path) {
 }
 
 function httpGetStatus(urlString, timeoutMs = 2000) {
+  // WHY: use node:http instead of fetch() — Node's fetch sends Sec-Fetch-Mode: cors,
+  // which Caddy's admin API (localhost:2019) rejects with HTTP 403 when Origin is empty.
   return new Promise((resolvePromise, rejectPromise) => {
     const parsed = new URL(urlString);
     const req = http.get(

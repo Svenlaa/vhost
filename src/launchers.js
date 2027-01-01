@@ -17,6 +17,7 @@ const BINARY_CANDIDATES = {
     'codium',
     'subl',
   ],
+  // WHY: `agy` opens the Antigravity desktop AppImage GUI, not the `agy` CLI in a terminal.
   agy: [
     join(homedir(), 'Applications', 'antigravity_app.appimage'),
     'antigravity-app',
@@ -193,6 +194,7 @@ export async function launchAction(action, targetPath, options = {}) {
       args = [dirPath];
       break;
     case 'agy':
+      // WHY: AppImage builds need --no-sandbox and DESKTOPINTEGRATION=1 to launch cleanly detached.
       bin = commands.agy ?? commands.agyApp;
       args = bin && bin.toLowerCase().endsWith('.appimage')
         ? ['--no-sandbox', dirPath]

@@ -8,8 +8,24 @@ const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 export const DEFAULT_CONFIG_FILE = join(homedir(), '.config', 'vhost', 'config.json');
 export const DEFAULT_SCAN_DIRS = ['~/dev', '~/Projects'];
+export const DEFAULT_TLD = 'test';
 export const COMMON_WORKSPACE_DIRS = ['~/dev', '~/Projects', '~/Code', '~/code', '~/workspace', '~/src', '~/repos'];
 const LAUNCHER_KEYS = ['ide', 'agy', 'terminal', 'files'];
+
+export function normalizeTld(value) {
+  const cleaned = String(value ?? '').trim().replace(/^\.+|\.+$/g, '').toLowerCase();
+  if (!cleaned) {
+    const error = new Error('TLD cannot be empty');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(cleaned)) {
+    const error = new Error(`Invalid TLD: "${value}". Use letters, numbers, and hyphens (e.g. test, internal).`);
+    error.statusCode = 400;
+    throw error;
+  }
+  return cleaned;
+}
 
 export function detectDefaultScanDirs(homeDir = homedir()) {
   const found = [];
@@ -89,8 +105,19 @@ export function loadConfig(configFile = process.env.VHOST_CONFIG_FILE ?? DEFAULT
     launchers[key] = val;
   }
 
+  let tld = DEFAULT_TLD;
+  const rawTld = process.env.VHOST_TLD ?? stored.tld;
+  if (typeof rawTld === 'string' && rawTld.trim()) {
+    try {
+      tld = normalizeTld(rawTld);
+    } catch {
+      tld = DEFAULT_TLD;
+    }
+  }
+
   return {
     configFile,
+    tld,
     scanDirs,
     resolvedScanDirs: [...new Set(scanDirs.map(expandHome).filter(Boolean))],
     launchers,
@@ -130,6 +157,11 @@ export async function saveConfig(
 
   const current = loadConfig(configFile);
   let scanDirs = current.scanDirs;
+  let tld = current.tld;
+
+  if (input.tld !== undefined) {
+    tld = normalizeTld(input.tld);
+  }
 
   if (input.scanDirs !== undefined) {
     if (!Array.isArray(input.scanDirs)) {
@@ -164,12 +196,13 @@ export async function saveConfig(
     }
   }
 
-  const toWrite = { scanDirs, launchers };
+  const toWrite = { tld, scanDirs, launchers };
   await mkdir(dirname(configFile), { recursive: true });
   await writeFile(configFile, `${JSON.stringify(toWrite, null, 2)}\n`, 'utf8');
 
   return {
     configFile,
+    tld,
     scanDirs,
     resolvedScanDirs: [...new Set(scanDirs.map(expandHome).filter(Boolean))],
     launchers,

@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import http from 'node:http';
 import { promisify } from 'node:util';
 import dns from 'node:dns/promises';
-import { getSetupScriptPath } from './config.js';
+import { DEFAULT_TLD, getSetupScriptPath, loadConfig, normalizeTld } from './config.js';
 import { resolveTarget } from './drivers.js';
 
 const execFileAsync = promisify(execFile);
@@ -29,6 +29,8 @@ const ACTIVE_MARKER = 'vhost';
 export class Vhost {
   constructor(options = {}) {
     this.cwd = options.cwd ?? process.cwd();
+    this.configFile = options.configFile;
+    this.tld = normalizeTld(options.tld ?? process.env.VHOST_TLD ?? loadConfig(options.configFile).tld ?? DEFAULT_TLD);
     this.vhostsFile = options.vhostsFile ?? process.env.VHOST_VHOSTS_FILE ?? DEFAULT_VHOSTS_FILE;
     this.caddyfile = options.caddyfile ?? process.env.VHOST_CADDYFILE ?? DEFAULT_CADDYFILE;
     this.reloadCommand = options.reloadCommand ?? process.env.VHOST_RELOAD_CMD;
@@ -52,8 +54,8 @@ export class Vhost {
     ssl = true,
     preserveHost = false,
   } = {}) {
-    const cleanName = normalizeSiteName(siteName ?? basename(this.cwd));
-    const serverName = `${cleanName}.test`;
+    const cleanName = normalizeSiteName(siteName ?? basename(this.cwd), this.tld);
+    const serverName = `${cleanName}.${this.tld}`;
     const resolvedProjectDir = resolve(this.cwd, projectDir);
     const hasExplicitProxy = proxy !== undefined || port !== undefined || target !== undefined;
 
@@ -106,10 +108,11 @@ export class Vhost {
       siteName: existingSiteName,
       projectDir: resolve(this.cwd, options.projectDir ?? this.cwd),
       cwd: this.cwd,
+      tld: this.tld,
     });
 
     if (!existing) {
-      const error = new Error(`No linked vhost found for ${normalizeSiteName(existingSiteName)}.test`);
+      const error = new Error(`No linked vhost found for ${normalizeSiteName(existingSiteName, this.tld)}.${this.tld}`);
       error.statusCode = 404;
       throw error;
     }
@@ -144,10 +147,11 @@ export class Vhost {
       siteName,
       projectDir: resolve(this.cwd, projectDir),
       cwd: this.cwd,
+      tld: this.tld,
     });
 
     if (!site) {
-      const target = siteName ? `${normalizeSiteName(siteName)}.test` : resolve(this.cwd, projectDir);
+      const target = siteName ? `${normalizeSiteName(siteName, this.tld)}.${this.tld}` : resolve(this.cwd, projectDir);
       throw new Error(`No linked vhost found for ${target}`);
     }
 
@@ -169,10 +173,10 @@ export class Vhost {
     const previous = await this.readVhosts();
     const sites = parseManagedSites(previous);
     const resolvedProjectDir = resolve(this.cwd, projectDir);
-    const existing = findSite(sites, { siteName, projectDir: resolvedProjectDir, cwd: this.cwd });
+    const existing = findSite(sites, { siteName, projectDir: resolvedProjectDir, cwd: this.cwd, tld: this.tld });
 
     if (!existing) {
-      const target = siteName ? `${normalizeSiteName(siteName)}.test` : resolvedProjectDir;
+      const target = siteName ? `${normalizeSiteName(siteName, this.tld)}.${this.tld}` : resolvedProjectDir;
       throw new Error(`No linked vhost found for ${target}`);
     }
 
@@ -316,15 +320,16 @@ export class Vhost {
       return 'active';
     }, fixHint));
 
-    // 4. *.test DNS resolution
+    // 4. *.tld DNS resolution
     checks.push(await runCheck('dns-resolution', async () => {
-      const results = await dns.lookup('vhost-check.test', { all: true });
+      const testHost = `vhost-check.${this.tld}`;
+      const results = await dns.lookup(testHost, { all: true });
       const addrs = results.map((entry) => entry.address);
       const valid = addrs.some((addr) => addr === '127.0.0.1' || addr === '::1');
       if (!valid) {
         throw new Error(`resolved to ${addrs.join(', ') || 'nothing'} (expected 127.0.0.1 / ::1)`);
       }
-      return `vhost-check.test -> ${addrs.join(', ')}`;
+      return `${testHost} -> ${addrs.join(', ')}`;
     }, fixHint));
 
     // 5. vhost-caddy user service
@@ -404,8 +409,10 @@ export class Vhost {
   }
 }
 
-export function normalizeSiteName(siteName) {
-  const withoutTld = String(siteName).trim().replace(/\.test$/i, '');
+export function normalizeSiteName(siteName, tld = DEFAULT_TLD) {
+  const cleanTld = normalizeTld(tld);
+  const tldRegex = new RegExp(`\\.${RegExp.escape(cleanTld)}$`, 'i');
+  const withoutTld = String(siteName).trim().replace(tldRegex, '').replace(/\.test$/i, '');
   const labels = withoutTld
     .split('.')
     .map((label) => label
@@ -588,13 +595,13 @@ export function parseManagedSites(content) {
   return sites.sort((a, b) => a.serverName.localeCompare(b.serverName));
 }
 
-function findSite(sites, { siteName, projectDir, cwd }) {
+function findSite(sites, { siteName, projectDir, cwd, tld = DEFAULT_TLD }) {
   if (siteName) {
-    const serverName = `${normalizeSiteName(siteName)}.test`;
+    const serverName = `${normalizeSiteName(siteName, tld)}.${tld}`;
     return sites.find((candidate) => candidate.serverName === serverName);
   }
 
-  const normalizedCwdName = `${normalizeSiteName(basename(cwd))}.test`;
+  const normalizedCwdName = `${normalizeSiteName(basename(cwd), tld)}.${tld}`;
   return (
     sites.find((candidate) => candidate.projectRoot && resolve(candidate.projectRoot) === projectDir) ??
     sites.find((candidate) => candidate.documentRoot && resolve(candidate.documentRoot) === projectDir) ??

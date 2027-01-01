@@ -194,6 +194,35 @@ test('pruneStaleSites removes sites whose directory no longer exists', async () 
   }
 });
 
+test('supports custom TLD for link, update, and unlink', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vhost-tld-'));
+  const projectDir = join(root, 'app');
+  const vhostsFile = join(root, 'vhosts.caddy');
+  await mkdir(projectDir);
+
+  const vhost = new Vhost({
+    cwd: projectDir,
+    tld: 'internal',
+    vhostsFile,
+    reloadCommand: 'caddy reload',
+    runner: async () => {},
+  });
+
+  try {
+    const linked = await vhost.link({ siteName: 'demo.internal', projectDir, port: 3000 });
+    assert.equal(linked.serverName, 'demo.internal');
+
+    const renamed = await vhost.update('demo', { siteName: 'renamed', projectDir, port: 3001 });
+    assert.equal(renamed.serverName, 'renamed.internal');
+
+    const removed = await vhost.unlink({ siteName: 'renamed.internal' });
+    assert.equal(removed.serverName, 'renamed.internal');
+    assert.equal(await readFile(vhostsFile, 'utf8'), '');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('writeAndApply rolls back vhosts.caddy if reload/validation fails', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vhost-rollback-'));
   const projectDir = join(root, 'app');

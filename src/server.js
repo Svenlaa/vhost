@@ -76,7 +76,8 @@ export async function startDashboardServer(options = {}) {
 }
 
 async function handleRequest(req, res, ctx) {
-  if (!isAllowedHost(req.headers.host, ctx.server)) {
+  const activeTld = loadConfig(ctx.configFile).tld;
+  if (!isAllowedHost(req.headers.host, ctx.server, activeTld)) {
     sendJson(res, 403, { error: 'Forbidden Host header' });
     return;
   }
@@ -152,6 +153,7 @@ async function handleRequest(req, res, ctx) {
     const { detected } = await describeLaunchers();
     sendJson(res, 200, {
       configFile: config.configFile,
+      tld: config.tld,
       scanDirs: config.scanDirs,
       launchers: config.launchers,
       detectedLaunchers: detected,
@@ -162,6 +164,7 @@ async function handleRequest(req, res, ctx) {
   if (method === 'GET' && pathname === '/api/state') {
     const config = loadConfig(ctx.configFile);
     const scanDirs = ctx.fixedScanDirs ?? config.resolvedScanDirs;
+    const tld = ctx.vhost.tld ?? config.tld;
     const [rawSites, launchers, checks] = await Promise.all([
       ctx.vhost.listSites(),
       ctx.getAvailableLaunchers({ configFile: ctx.configFile }),
@@ -183,11 +186,12 @@ async function handleRequest(req, res, ctx) {
           faviconUrl: buildFaviconUrl(iconDir, favicon),
         };
       })),
-      scanProjects({ scanDirs, linkedSites: rawSites }),
+      scanProjects({ scanDirs, linkedSites: rawSites, tld }),
     ]);
 
     const passing = checks.filter((c) => c.ok).length;
     sendJson(res, 200, {
+      tld,
       sites,
       projects,
       launchers,
@@ -214,7 +218,7 @@ async function handleRequest(req, res, ctx) {
 
   // Mutating API routes require CSRF, Origin, Sec-Fetch-Site, and JSON checks
   if (pathname.startsWith('/api/') && (method === 'POST' || method === 'PUT' || method === 'DELETE' || method === 'PATCH')) {
-    assertMutatingRequestAllowed(req, ctx.server, ctx.csrfToken);
+    assertMutatingRequestAllowed(req, ctx.server, ctx.csrfToken, activeTld);
 
     if (method === 'POST' && pathname === '/api/sites') {
       const body = await readJsonBody(req);
@@ -316,6 +320,7 @@ async function handleRequest(req, res, ctx) {
       const { detected } = await describeLaunchers();
       sendJson(res, 200, {
         configFile: saved.configFile,
+        tld: saved.tld,
         scanDirs: saved.scanDirs,
         launchers: saved.launchers,
         detectedLaunchers: detected,
@@ -342,36 +347,43 @@ function getBoundPort(server) {
   return server.dashboardPort ?? DEFAULT_PORT;
 }
 
-function isAllowedHost(hostHeader, server) {
+function isAllowedHost(hostHeader, server, tld = 'test') {
   if (!hostHeader) {
     return false;
   }
   const normalized = hostHeader.trim().toLowerCase();
   const port = getBoundPort(server);
+  const dashboardHost = `vhost.${tld}`;
   return (
     normalized === 'vhost.test' ||
     normalized === 'vhost.test:80' ||
     normalized === 'vhost.test:443' ||
+    normalized === dashboardHost ||
+    normalized === `${dashboardHost}:80` ||
+    normalized === `${dashboardHost}:443` ||
     normalized === `127.0.0.1:${port}` ||
     normalized === `localhost:${port}`
   );
 }
 
-function isAllowedOrigin(originHeader, server) {
+function isAllowedOrigin(originHeader, server, tld = 'test') {
   if (!originHeader) {
     return true;
   }
   const normalized = originHeader.trim().toLowerCase();
   const port = getBoundPort(server);
+  const dashboardHost = `vhost.${tld}`;
   return (
     normalized === 'https://vhost.test' ||
     normalized === 'http://vhost.test' ||
+    normalized === `https://${dashboardHost}` ||
+    normalized === `http://${dashboardHost}` ||
     normalized === `http://127.0.0.1:${port}` ||
     normalized === `http://localhost:${port}`
   );
 }
 
-function assertMutatingRequestAllowed(req, server, csrfToken) {
+function assertMutatingRequestAllowed(req, server, csrfToken, tld = 'test') {
   const secFetchSite = req.headers['sec-fetch-site'];
   if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     const error = new Error('Cross-site request blocked');
@@ -379,7 +391,7 @@ function assertMutatingRequestAllowed(req, server, csrfToken) {
     throw error;
   }
 
-  if (!isAllowedOrigin(req.headers.origin, server)) {
+  if (!isAllowedOrigin(req.headers.origin, server, tld)) {
     const error = new Error('Disallowed Origin header');
     error.statusCode = 403;
     throw error;

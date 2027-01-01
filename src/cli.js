@@ -288,7 +288,7 @@ async function dashboard(vhost, args) {
     const caddyAndDnsOk = checks
       .filter((check) => check.name === 'dns-resolution' || check.name === 'caddy-service')
       .every((check) => check.ok);
-    const targetUrl = caddyAndDnsOk ? 'https://vhost.test' : `http://127.0.0.1:${port}`;
+    const targetUrl = caddyAndDnsOk ? `https://vhost.${vhost.tld ?? 'test'}` : `http://127.0.0.1:${port}`;
     const child = spawn('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' });
     child.unref();
     console.log(`Opening ${targetUrl}`);
@@ -296,7 +296,7 @@ async function dashboard(vhost, args) {
   }
 
   const server = await startDashboardServer({ vhost, port, host: '127.0.0.1' });
-  console.log(`vhost dashboard listening on http://127.0.0.1:${port} (https://vhost.test via Caddy)`);
+  console.log(`vhost dashboard listening on http://127.0.0.1:${port} (https://vhost.${vhost.tld ?? 'test'} via Caddy)`);
 
   await new Promise((resolvePromise) => {
     const shutdown = () => server.close(() => resolvePromise());
@@ -306,15 +306,19 @@ async function dashboard(vhost, args) {
 }
 
 async function setup(args) {
-  const { positional } = parseArgs(args, { booleanFlags: [], valueFlags: [] });
-  if (positional.length > 0) {
-    throw usageError('Usage: vhost setup');
+  const scriptPath = getSetupScriptPath();
+  if (args.includes('--help') || args.includes('-h')) {
+    await new Promise((resolvePromise, rejectPromise) => {
+      const child = spawn(scriptPath, args, { stdio: 'inherit' });
+      child.on('error', rejectPromise);
+      child.on('close', (code) => (code === 0 ? resolvePromise() : rejectPromise(new Error(`Help failed (${code})`))));
+    });
+    return;
   }
 
-  const scriptPath = getSetupScriptPath();
   const elevator = process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? 'pkexec' : 'sudo';
   await new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(elevator, [scriptPath], { stdio: 'inherit' });
+    const child = spawn(elevator, [scriptPath, ...args], { stdio: 'inherit' });
     child.on('error', rejectPromise);
     child.on('close', (code) => {
       if (code === 0) {
@@ -343,7 +347,7 @@ Usage:
   vhost prune [--json]
   vhost doctor [--json]
   vhost dashboard [--port <port>] [--open]
-  vhost setup
+  vhost setup [--non-interactive] [--scan-dirs <dirs>] [--tld <tld>]
 
 Defaults:
   site-name defaults to the current directory name.

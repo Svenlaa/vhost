@@ -9,10 +9,18 @@ Works with static sites, Astro (`dist/` production builds with clean URLs), Nuxt
 ```sh
 git clone https://github.com/Svenlaa/vhost.git
 cd vhost
-pkexec ./scripts/setup.sh   # or: sudo ./scripts/setup.sh
+sudo ./scripts/setup.sh
 ```
 
-`setup.sh` detects your distro and version (**Fedora / RHEL**, **Ubuntu / Debian**, **Arch**, **openSUSE**), installs `caddy`, `dnsmasq`, and `nss-tools` from official default repositories only, sets up `*.test` DNS and trusted local HTTPS, symlinks `vhost` into `~/.local/bin`, and enables the user services so everything comes back on reboot.
+`setup.sh` auto-detects your workspace directories (e.g. `~/dev`, `~/Projects`, `~/Code`) and suggests `.test` — just **press Enter** to accept, or type your own. For scripts or AI agents, pass `--non-interactive`:
+
+```sh
+pkexec ./scripts/setup.sh --non-interactive
+# or customize:
+sudo ./scripts/setup.sh --non-interactive --scan-dirs "~/Code,~/work" --tld internal
+```
+
+It detects your distro and version (**Fedora / RHEL**, **Ubuntu / Debian**, **Arch**, **openSUSE**), installs `caddy`, `dnsmasq`, and `nss-tools` from official default repositories only, configures wildcard DNS and trusted local HTTPS, symlinks `vhost` into `~/.local/bin`, and enables the user services so everything comes back on reboot.
 
 Verify with:
 

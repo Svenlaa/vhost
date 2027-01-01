@@ -19,6 +19,7 @@ const PRETTY_DRIVERS = {
 };
 
 const state = {
+  tld: 'test',
   sites: [],
   projects: [],
   launchers: {},
@@ -58,6 +59,7 @@ const elements = {
   searchEmpty: document.getElementById('search-empty'),
   linkDialog: document.getElementById('link-dialog'),
   linkDialogTitle: document.getElementById('link-dialog-title'),
+  linkTldSuffix: document.getElementById('link-tld-suffix'),
   linkSubmitBtn: document.getElementById('link-submit-btn'),
   newLinkBtn: document.getElementById('new-link-btn'),
   linkForm: document.getElementById('link-form'),
@@ -372,12 +374,21 @@ async function apiRequest(url, options = {}) {
 async function loadState({ notify = false } = {}) {
   try {
     const data = await apiRequest('/api/state');
+    state.tld = data.tld ?? 'test';
     state.sites = data.sites ?? [];
     state.projects = data.projects ?? [];
     state.launchers = data.launchers ?? {};
     state.doctorSummary = data.doctorSummary ?? { ok: false, passing: 0, total: 0 };
     if (data.setupCommand) {
       state.setupCommand = data.setupCommand;
+    }
+    const brandTld = document.querySelector('.brand-tld');
+    if (brandTld) {
+      brandTld.textContent = `.${state.tld}`;
+    }
+    document.title = `vhost.${state.tld}`;
+    if (elements.linkTldSuffix) {
+      elements.linkTldSuffix.textContent = `.${state.tld}`;
     }
     render();
     if (notify) {
@@ -979,7 +990,8 @@ function openLinkDialogForSite(site) {
   state.editingServerName = site.serverName;
   elements.linkDialogTitle.textContent = `Configure ${site.serverName}`;
   elements.linkSubmitBtn.textContent = 'Save Changes';
-  elements.linkSiteName.value = site.serverName.replace(/\.test$/i, '');
+  const tldSuffix = new RegExp(`\\.${state.tld.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+  elements.linkSiteName.value = site.serverName.replace(tldSuffix, '').replace(/\.test$/i, '');
   elements.linkProjectDir.value = site.projectRoot ?? site.documentRoot ?? '';
   elements.linkMode.value = site.mode === 'proxy' ? 'proxy' : 'static';
   elements.linkProxy.value = site.upstream ?? '';

@@ -4,7 +4,7 @@ import net from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { loadConfig } from './config.js';
+import { DEFAULT_TLD, loadConfig } from './config.js';
 import { resolveTarget } from './drivers.js';
 import { buildFaviconUrl, findProjectFavicon } from './favicons.js';
 
@@ -185,13 +185,13 @@ function tcpConnect(host, port, timeoutMs) {
   });
 }
 
-export async function classifyProject(projectPath, detected, selfRoot = SELF_ROOT) {
+export async function classifyProject(projectPath, detected, selfRoot = SELF_ROOT, tld = DEFAULT_TLD) {
   if (resolve(projectPath) === resolve(selfRoot)) {
     return {
       kind: 'dashboard',
       kindLabel: 'Dashboard',
       webLinkable: false,
-      builtinUrl: 'https://vhost.test',
+      builtinUrl: `https://vhost.${tld}`,
     };
   }
 
@@ -300,6 +300,7 @@ export async function scanProjects({
   scanDirs = getDefaultScanDirs(),
   linkedSites = [],
   selfRoot = SELF_ROOT,
+  tld = DEFAULT_TLD,
 } = {}) {
   const seen = new Set();
   const projects = [];
@@ -340,7 +341,7 @@ export async function scanProjects({
 
       const [git, classification, live, favicon] = await Promise.all([
         getGitInfo(projectPath),
-        classifyProject(projectPath, detected, selfRoot),
+        classifyProject(projectPath, detected, selfRoot, tld),
         detected.mode === 'proxy' ? probeUpstream(detected.upstream) : Promise.resolve(null),
         findProjectFavicon(projectPath),
       ]);

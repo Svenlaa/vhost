@@ -1,6 +1,73 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+NON_INTERACTIVE=0
+CLI_SCAN_DIRS=""
+CLI_TLD=""
+
+print_help() {
+  cat <<'EOF'
+Usage: setup.sh [options]
+
+Set up local wildcard domains, Caddy, trusted local HTTPS, the vhost CLI,
+and the web dashboard.
+
+Options:
+  -y, --non-interactive   Accept auto-detected workspace dirs and TLD without prompting
+      --scan-dirs <dirs>  Comma- or colon-separated workspace directories (e.g. "~/dev,~/Code")
+      --tld <tld>         Local TLD to configure (default: test)
+  -h, --help              Show this help message and exit
+
+Examples:
+  pkexec ./scripts/setup.sh
+  sudo ./scripts/setup.sh
+  sudo ./scripts/setup.sh --non-interactive
+  sudo ./scripts/setup.sh -y --scan-dirs "~/Code,~/work" --tld internal
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -y|--non-interactive|--yes)
+      NON_INTERACTIVE=1
+      shift
+      ;;
+    --scan-dirs)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --scan-dirs" >&2
+        exit 64
+      fi
+      CLI_SCAN_DIRS="$2"
+      shift 2
+      ;;
+    --scan-dirs=*)
+      CLI_SCAN_DIRS="${1#--scan-dirs=}"
+      shift
+      ;;
+    --tld)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --tld" >&2
+        exit 64
+      fi
+      CLI_TLD="$2"
+      shift 2
+      ;;
+    --tld=*)
+      CLI_TLD="${1#--tld=}"
+      shift
+      ;;
+    -h|--help)
+      print_help
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      print_help >&2
+      exit 64
+      ;;
+  esac
+done
+
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Please run this script with pkexec or sudo: pkexec $0" >&2
   exit 1
@@ -43,6 +110,117 @@ run_as_user() {
     "$@"
 }
 
+normalize_tld() {
+  local raw="$1"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  raw="${raw#.}"
+  raw="${raw%.}"
+  raw="${raw,,}"
+  echo "${raw}"
+}
+
+validate_tld() {
+  local val="$1"
+  [[ -n "${val}" && "${val}" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)*$ ]]
+}
+
+# Detect existing workspace dirs (or reuse existing config.json values).
+VHOST_CONFIG_DIR="${TARGET_HOME}/.config/vhost"
+VHOST_CONFIG_FILE="${VHOST_CONFIG_DIR}/config.json"
+DETECTED_DIRS_CSV=""
+DETECTED_TLD="test"
+
+NODE_BIN="$(run_as_user bash -lc 'command -v node' || true)"
+if [[ -z "${NODE_BIN}" ]]; then
+  NODE_BIN="$(command -v node || true)"
+fi
+
+if [[ -f "${VHOST_CONFIG_FILE}" && -n "${NODE_BIN}" ]]; then
+  EXISTING_SCAN="$("${NODE_BIN}" -e '
+    const fs = require("fs");
+    try {
+      const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      if (Array.isArray(cfg.scanDirs) && cfg.scanDirs.length) console.log(cfg.scanDirs.join(","));
+    } catch {}
+  ' "${VHOST_CONFIG_FILE}" 2>/dev/null || true)"
+  EXISTING_TLD="$("${NODE_BIN}" -e '
+    const fs = require("fs");
+    try {
+      const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      if (typeof cfg.tld === "string" && cfg.tld.trim()) console.log(cfg.tld.trim());
+    } catch {}
+  ' "${VHOST_CONFIG_FILE}" 2>/dev/null || true)"
+  if [[ -n "${EXISTING_SCAN}" ]]; then
+    DETECTED_DIRS_CSV="${EXISTING_SCAN}"
+  fi
+  if [[ -n "${EXISTING_TLD}" ]]; then
+    DETECTED_TLD="$(normalize_tld "${EXISTING_TLD}")"
+  fi
+fi
+
+if [[ -z "${DETECTED_DIRS_CSV}" ]]; then
+  FOUND_DIRS=()
+  for candidate in dev Projects Code code workspace src repos; do
+    if [[ -d "${TARGET_HOME}/${candidate}" ]]; then
+      FOUND_DIRS+=("~/${candidate}")
+    fi
+  done
+  if [[ ${#FOUND_DIRS[@]} -eq 0 ]]; then
+    FOUND_DIRS=("~/dev" "~/Projects")
+  fi
+  DETECTED_DIRS_CSV="$(IFS=,; echo "${FOUND_DIRS[*]}")"
+fi
+
+SELECTED_DIRS_RAW="${CLI_SCAN_DIRS:-${DETECTED_DIRS_CSV}}"
+SELECTED_TLD_RAW="${CLI_TLD:-${DETECTED_TLD}}"
+
+if [[ "${NON_INTERACTIVE}" -eq 0 && -t 0 ]]; then
+  echo ""
+  echo "==> Workspace directories"
+  if [[ -z "${CLI_SCAN_DIRS}" ]]; then
+    echo "    Detected: ${DETECTED_DIRS_CSV}"
+    read -r -p "    Press Enter to accept, or enter comma-separated paths: " REPLY_DIRS
+    if [[ -n "${REPLY_DIRS}" ]]; then
+      SELECTED_DIRS_RAW="${REPLY_DIRS}"
+    fi
+  else
+    echo "    Using --scan-dirs: ${CLI_SCAN_DIRS}"
+  fi
+
+  echo ""
+  echo "==> Local domain TLD"
+  if [[ -z "${CLI_TLD}" ]]; then
+    while true; do
+      echo "    Recommended: .${DETECTED_TLD} (RFC 6761 reserved for local dev)"
+      read -r -p "    Press Enter to use \".${DETECTED_TLD}\", or enter a custom TLD: " REPLY_TLD
+      CANDIDATE_TLD="$(normalize_tld "${REPLY_TLD:-${DETECTED_TLD}}")"
+      if ! validate_tld "${CANDIDATE_TLD}"; then
+        echo "    Invalid TLD \"${CANDIDATE_TLD}\". Use letters, numbers, and hyphens (e.g. test, internal)."
+        continue
+      fi
+      if [[ "${CANDIDATE_TLD}" == "local" || "${CANDIDATE_TLD}" == "dev" || "${CANDIDATE_TLD}" == "app" ]]; then
+        read -r -p "    WARNING: .${CANDIDATE_TLD} conflicts with mDNS/HSTS in browsers. Use it anyway? [y/N]: " CONFIRM_TLD
+        if [[ ! "${CONFIRM_TLD}" =~ ^[Yy]$ ]]; then
+          continue
+        fi
+      fi
+      SELECTED_TLD_RAW="${CANDIDATE_TLD}"
+      break
+    done
+  else
+    echo "    Using --tld: .${CLI_TLD}"
+  fi
+  echo ""
+fi
+
+# Normalize comma/colon-separated list into clean JSON array.
+VHOST_TLD="$(normalize_tld "${SELECTED_TLD_RAW}")"
+if ! validate_tld "${VHOST_TLD}"; then
+  echo "ERROR: Invalid TLD \"${SELECTED_TLD_RAW}\". Use letters, numbers, and hyphens (e.g. test, internal)." >&2
+  exit 64
+fi
+
 # Detect distro and version from /etc/os-release
 DISTRO_ID=""
 DISTRO_ID_LIKE=""
@@ -74,6 +252,7 @@ case " ${DISTRO_ID} ${DISTRO_ID_LIKE} " in
 esac
 
 echo "==> Detected ${DISTRO_PRETTY} (id=${DISTRO_ID:-unknown}, version=${DISTRO_VERSION_ID:-rolling})"
+echo "==> Configuring *.${VHOST_TLD} with workspace dirs: ${SELECTED_DIRS_RAW}"
 
 CA_ANCHOR_PATH=""
 CA_UPDATE_CMD=()
@@ -192,16 +371,16 @@ net.ipv4.ip_unprivileged_port_start=80
 EOF
 sysctl -w net.ipv4.ip_unprivileged_port_start=80 >/dev/null
 
-echo "==> Configuring dnsmasq wildcard DNS for *.test on 127.0.0.2 and 198.18.53.1..."
+echo "==> Configuring dnsmasq wildcard DNS for *.${VHOST_TLD} on 127.0.0.2 and 198.18.53.1..."
 cat >/etc/systemd/system/dnsmasq-test-tld.service <<EOF
 [Unit]
-Description=Wildcard DNS resolver for *.test domains
+Description=Wildcard DNS resolver for *.${VHOST_TLD} domains
 After=network.target
 Before=nss-lookup.target
 
 [Service]
 Type=simple
-ExecStart=${DNSMASQ_BIN} --keep-in-foreground --conf-file=/dev/null --port=53 --listen-address=127.0.0.2 --listen-address=198.18.53.1 --bind-dynamic --no-resolv --no-hosts --domain-needed --bogus-priv --address=/.test/127.0.0.1 --address=/.test/::1 --user=${DNSMASQ_USER}
+ExecStart=${DNSMASQ_BIN} --keep-in-foreground --conf-file=/dev/null --port=53 --listen-address=127.0.0.2 --listen-address=198.18.53.1 --bind-dynamic --no-resolv --no-hosts --domain-needed --bogus-priv --address=/.${VHOST_TLD}/127.0.0.1 --address=/.${VHOST_TLD}/::1 --user=${DNSMASQ_USER}
 Restart=on-failure
 
 [Install]
@@ -212,14 +391,14 @@ systemctl daemon-reload
 systemctl enable --now dnsmasq-test-tld.service
 systemctl restart dnsmasq-test-tld.service
 
-echo "==> Routing ~test DNS queries to 198.18.53.1..."
+echo "==> Routing ~${VHOST_TLD} DNS queries to 198.18.53.1..."
 if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager; then
   if nmcli connection show test-tld-dns >/dev/null 2>&1; then
     nmcli connection modify test-tld-dns \
       ipv4.method manual \
       ipv4.addresses 198.18.53.1/32 \
       ipv4.dns 198.18.53.1 \
-      ipv4.dns-search "~test" \
+      ipv4.dns-search "~${VHOST_TLD}" \
       ipv4.never-default yes \
       ipv6.method disabled \
       connection.autoconnect yes
@@ -231,7 +410,7 @@ if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManage
       ipv4.method manual \
       ipv4.addresses 198.18.53.1/32 \
       ipv4.dns 198.18.53.1 \
-      ipv4.dns-search "~test" \
+      ipv4.dns-search "~${VHOST_TLD}" \
       ipv4.never-default yes \
       ipv6.method disabled \
       connection.autoconnect yes
@@ -245,14 +424,14 @@ elif systemctl is-active --quiet systemd-networkd; then
 Name=testdns0
 Kind=dummy
 EOF
-  cat >/etc/systemd/network/99-vhost-testdns.network <<'EOF'
+  cat >/etc/systemd/network/99-vhost-testdns.network <<EOF
 [Match]
 Name=testdns0
 
 [Network]
 Address=198.18.53.1/32
 DNS=198.18.53.1
-Domains=~test
+Domains=~${VHOST_TLD}
 DefaultRouteOnDevice=no
 IPv6AcceptRA=no
 EOF
@@ -260,52 +439,48 @@ EOF
   networkctl reconfigure testdns0 >/dev/null 2>&1 || true
 else
   echo "WARNING: Neither NetworkManager nor systemd-networkd is active." >&2
-  echo "         Configure your resolver to route ~test queries to 198.18.53.1." >&2
+  echo "         Configure your resolver to route ~${VHOST_TLD} queries to 198.18.53.1." >&2
 fi
 resolvectl flush-caches >/dev/null 2>&1 || true
 
-echo "==> Setting up user Caddy configuration and systemd user services..."
-VHOST_CONFIG_DIR="${TARGET_HOME}/.config/vhost"
+echo "==> Setting up user config, Caddyfile, and systemd user services..."
 SYSTEMD_USER_DIR="${TARGET_HOME}/.config/systemd/user"
 mkdir -p "${VHOST_CONFIG_DIR}" "${SYSTEMD_USER_DIR}"
 
-if [[ ! -f "${VHOST_CONFIG_DIR}/Caddyfile" ]]; then
+if [[ -n "${NODE_BIN}" ]]; then
+  "${NODE_BIN}" -e '
+    const fs = require("fs");
+    const [configPath, rawDirs, tld] = process.argv.slice(1);
+    let existing = {};
+    try { existing = JSON.parse(fs.readFileSync(configPath, "utf8")) || {}; } catch {}
+    const scanDirs = [...new Set(rawDirs.split(/[,:]/).map((s) => s.trim()).filter(Boolean))];
+    const launchers = existing.launchers && typeof existing.launchers === "object"
+      ? existing.launchers
+      : { ide: "", agy: "", terminal: "", files: "" };
+    const next = { tld, scanDirs: scanDirs.length ? scanDirs : ["~/dev", "~/Projects"], launchers };
+    fs.writeFileSync(configPath, JSON.stringify(next, null, 2) + "\n", "utf8");
+  ' "${VHOST_CONFIG_FILE}" "${SELECTED_DIRS_RAW}" "${VHOST_TLD}"
+fi
+
+DASHBOARD_HOST="vhost.${VHOST_TLD}"
+if [[ ! -f "${VHOST_CONFIG_DIR}/Caddyfile" ]] || ! grep -q "${DASHBOARD_HOST}" "${VHOST_CONFIG_DIR}/Caddyfile"; then
   cat >"${VHOST_CONFIG_DIR}/Caddyfile" <<EOF
 {
     admin localhost:2019
     local_certs
 }
 
-https://vhost.test {
+https://${DASHBOARD_HOST} {
     tls internal
     reverse_proxy 127.0.0.1:2026
 }
 
-http://vhost.test {
+http://${DASHBOARD_HOST} {
     redir https://{host}{uri} permanent
 }
 
 import ${VHOST_CONFIG_DIR}/vhosts.caddy
 EOF
-elif ! grep -q "vhost.test" "${VHOST_CONFIG_DIR}/Caddyfile"; then
-  cat >"${VHOST_CONFIG_DIR}/Caddyfile.tmp" <<EOF
-{
-    admin localhost:2019
-    local_certs
-}
-
-https://vhost.test {
-    tls internal
-    reverse_proxy 127.0.0.1:2026
-}
-
-http://vhost.test {
-    redir https://{host}{uri} permanent
-}
-
-import ${VHOST_CONFIG_DIR}/vhosts.caddy
-EOF
-  mv "${VHOST_CONFIG_DIR}/Caddyfile.tmp" "${VHOST_CONFIG_DIR}/Caddyfile"
 fi
 
 if [[ ! -f "${VHOST_CONFIG_DIR}/vhosts.caddy" ]]; then
@@ -315,9 +490,8 @@ EOF
 fi
 
 CADDY_BIN="$(command -v caddy)"
-NODE_BIN="$(run_as_user bash -lc 'command -v node' || true)"
 if [[ -z "${NODE_BIN}" ]]; then
-  NODE_BIN="$(command -v node || echo "${TARGET_HOME}/.local/share/pnpm/bin/node")"
+  NODE_BIN="${TARGET_HOME}/.local/share/pnpm/bin/node"
 fi
 
 echo "==> Linking vhost CLI into ~/.local/bin..."
@@ -327,7 +501,7 @@ run_as_user ln -sfn "${REPO_DIR}/bin/vhost" "${TARGET_HOME}/.local/bin/vhost"
 
 cat >"${SYSTEMD_USER_DIR}/vhost-dashboard.service" <<EOF
 [Unit]
-Description=vhost.test web dashboard
+Description=${DASHBOARD_HOST} web dashboard
 After=network.target
 
 [Service]
@@ -343,7 +517,7 @@ EOF
 
 cat >"${SYSTEMD_USER_DIR}/vhost-caddy.service" <<EOF
 [Unit]
-Description=Caddy web server for local .test vhosts
+Description=Caddy web server for local .${VHOST_TLD} vhosts
 After=network-online.target
 
 [Service]
@@ -422,7 +596,7 @@ else
 fi
 
 echo ""
-echo "==> Setup complete! Running vhost doctor..."
+echo "==> Setup complete! Open https://${DASHBOARD_HOST} — running vhost doctor..."
 if [[ -x "${TARGET_HOME}/.local/bin/vhost" ]]; then
   run_as_user "${TARGET_HOME}/.local/bin/vhost" doctor || true
 fi

@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { isProxyTarget, normalizeProxyTarget, resolveTarget } from '../src/drivers.js';
+
+test('isProxyTarget and normalizeProxyTarget handle ports and URLs', () => {
+  assert.equal(isProxyTarget('3000'), true);
+  assert.equal(isProxyTarget(':4321'), true);
+  assert.equal(isProxyTarget('http://localhost:3000'), true);
+  assert.equal(isProxyTarget('https://127.0.0.1:8443'), true);
+  assert.equal(isProxyTarget('clipback'), false);
+  assert.equal(isProxyTarget('./site'), false);
+
+  assert.equal(normalizeProxyTarget('3000'), 'http://localhost:3000');
+  assert.equal(normalizeProxyTarget(':5173'), 'http://localhost:5173');
+  assert.equal(normalizeProxyTarget('localhost:4000'), 'http://localhost:4000');
+  assert.equal(normalizeProxyTarget('https://127.0.0.1:8443/app'), 'https://127.0.0.1:8443');
+
+  assert.throws(() => normalizeProxyTarget('99999'), /Invalid port number/);
+  assert.throws(() => normalizeProxyTarget('ftp://localhost:21'), /Invalid proxy target/);
+});
+
+test('detects Nuxt project and reads port from script or .env', async () => {
+  const dir = await makeTempDir();
+  try {
+    await writeFile(join(dir, 'nuxt.config.ts'), 'export default defineNuxtConfig({});\n');
+    await writeFile(join(dir, 'package.json'), JSON.stringify({
+      dependencies: { nuxt: '^4.0.0' },
+      scripts: { dev: 'nuxt dev' },
+    }));
+
+    const defaultResult = await resolveTarget(dir);
+    assert.deepEqual(defaultResult, {
+      driver: 'nuxt',
+      mode: 'proxy',
+      upstream: 'http://localhost:3000',
+    });
+
+    await writeFile(join(dir, '.env'), 'NUXT_PORT=3100\n');
+    const envResult = await resolveTarget(dir);
+    assert.equal(envResult.upstream, 'http://localhost:3100');
+
+    await writeFile(join(dir, 'package.json'), JSON.stringify({
+      dependencies: { nuxt: '^4.0.0' },
+      scripts: { dev: 'nuxt dev --port 3200' },
+    }));
+    const scriptResult = await resolveTarget(dir);
+    assert.equal(scriptResult.upstream, 'http://localhost:3200');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('detects Astro, Next, SvelteKit, and Vite defaults', async () => {
+  const cases = [
+    {
+      name: 'astro',
+      files: { 'astro.config.mjs': 'export default {};' },
+      pkg: { dependencies: { astro: '^5.0.0' } },
+      expectedPort: 4321,
+    },
+    {
+      name: 'next',
+      files: { 'next.config.ts': 'export default {};' },
+      pkg: { dependencies: { next: '^15.0.0' } },
+      expectedPort: 3000,
+    },
+    {
+      name: 'sveltekit',
+      files: { 'svelte.config.js': 'export default {};' },
+      pkg: { devDependencies: { '@sveltejs/kit': '^2.0.0', vite: '^6.0.0' } },
+      expectedPort: 5173,
+    },
+    {
+      name: 'vite',
+      files: { 'vite.config.ts': 'export default {};' },
+      pkg: { devDependencies: { vite: '^6.0.0' } },
+      expectedPort: 5173,
+    },
+  ];
+
+  for (const item of cases) {
+    const dir = await makeTempDir();
+    try {
+      for (const [filename, content] of Object.entries(item.files)) {
+        await writeFile(join(dir, filename), content);
+      }
+      await writeFile(join(dir, 'package.json'), JSON.stringify(item.pkg));
+
+      const result = await resolveTarget(dir);
+      assert.equal(result.driver, item.name);
+      assert.equal(result.mode, 'proxy');
+      assert.equal(result.upstream, `http://localhost:${item.expectedPort}`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('prefers static dist build for Astro unless SSR entry or explicit proxy is present', async () => {
+  const staticDir = await makeTempDir();
+  const ssrDir = await makeTempDir();
+  try {
+    await writeFile(join(staticDir, 'astro.config.mjs'), 'export default {};');
+    await mkdir(join(staticDir, 'dist'));
+    await writeFile(join(staticDir, 'dist', 'index.html'), '<h1>prod</h1>');
+
+    assert.deepEqual(await resolveTarget(staticDir), {
+      driver: 'astro-static',
+      mode: 'static',
+      documentRoot: join(staticDir, 'dist'),
+    });
+
+    assert.deepEqual(await resolveTarget(staticDir, { port: 4321 }), {
+      driver: 'proxy',
+      mode: 'proxy',
+      upstream: 'http://localhost:4321',
+    });
+
+    await writeFile(join(ssrDir, 'astro.config.mjs'), 'export default {};');
+    await mkdir(join(ssrDir, 'dist', 'server'), { recursive: true });
+    await writeFile(join(ssrDir, 'dist', 'index.html'), '<h1>hi</h1>');
+    await writeFile(join(ssrDir, 'dist', 'server', 'entry.mjs'), 'export {};');
+
+    assert.deepEqual(await resolveTarget(ssrDir), {
+      driver: 'astro',
+      mode: 'proxy',
+      upstream: 'http://localhost:4321',
+    });
+  } finally {
+    await rm(staticDir, { recursive: true, force: true });
+    await rm(ssrDir, { recursive: true, force: true });
+  }
+});
+
+test('supports --static on framework projects using build output dirs', async () => {
+  const dir = await makeTempDir();
+  try {
+    await writeFile(join(dir, 'astro.config.mjs'), 'export default {};');
+    await mkdir(join(dir, 'dist'));
+
+    const result = await resolveTarget(dir, { staticMode: true });
+    assert.deepEqual(result, {
+      driver: 'astro-static',
+      mode: 'static',
+      documentRoot: join(dir, 'dist'),
+    });
+
+    const customRoot = await resolveTarget(dir, { root: 'custom' });
+    assert.deepEqual(customRoot, {
+      driver: 'static',
+      mode: 'static',
+      documentRoot: join(dir, 'custom'),
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('detects static-public, static-dist, and fallback static directories', async () => {
+  const publicDir = await makeTempDir();
+  const distDir = await makeTempDir();
+  const plainDir = await makeTempDir();
+  try {
+    await mkdir(join(publicDir, 'public'));
+    await writeFile(join(publicDir, 'public', 'index.html'), '<h1>hi</h1>');
+    assert.deepEqual(await resolveTarget(publicDir), {
+      driver: 'static-public',
+      mode: 'static',
+      documentRoot: join(publicDir, 'public'),
+    });
+
+    await mkdir(join(distDir, 'dist'));
+    await writeFile(join(distDir, 'dist', 'index.html'), '<h1>hi</h1>');
+    assert.deepEqual(await resolveTarget(distDir), {
+      driver: 'static-dist',
+      mode: 'static',
+      documentRoot: join(distDir, 'dist'),
+    });
+
+    assert.deepEqual(await resolveTarget(plainDir), {
+      driver: 'static',
+      mode: 'static',
+      documentRoot: plainDir,
+    });
+  } finally {
+    await rm(publicDir, { recursive: true, force: true });
+    await rm(distDir, { recursive: true, force: true });
+    await rm(plainDir, { recursive: true, force: true });
+  }
+});
+
+test('rejects combining explicit proxy and static options', async () => {
+  const dir = await makeTempDir();
+  try {
+    await assert.rejects(
+      resolveTarget(dir, { port: 3000, staticMode: true }),
+      /Cannot combine proxy options/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function makeTempDir() {
+  return mkdtemp(join(tmpdir(), 'vhost-drivers-'));
+}

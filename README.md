@@ -9,7 +9,7 @@ Zero runtime dependencies (Node.js ≥ 18). Zero PHP assumptions. Works out of t
 ## Quick Start (Fedora)
 
 ```sh
-git clone <repo-url> vhost
+git clone https://github.com/Svenlaa/vhost.git
 cd vhost
 pkexec ./scripts/setup-fedora.sh   # or: sudo ./scripts/setup-fedora.sh
 ```

@@ -224,6 +224,22 @@ test('findProjectFavicon renders Android adaptive launcher XML icons to SVG', as
   }
 });
 
+test('convertAndroidVectorXml ignores XML comments and preserves group transforms', async () => {
+  const { convertAndroidVectorXml } = await import('../src/android-icon.js');
+  const converted = convertAndroidVectorXml(`
+    <vector xmlns:android="http://schemas.android.com/apk/res/android" android:viewportWidth="108" android:viewportHeight="108">
+      <!-- <path android:fillColor="#FF0000" android:pathData="M0,0L10,10" /> -->
+      <group android:translateX="10" android:translateY="5" android:scaleX="0.8" android:scaleY="0.8">
+        <path android:fillColor="#00FF00" android:pathData="M1,1h20v20h-20z" />
+      </group>
+    </vector>
+  `, 'fg');
+
+  assert.doesNotMatch(converted?.body ?? '', /#FF0000/);
+  assert.match(converted?.body ?? '', /<g transform="translate\(10 5\) scale\(0\.8 0\.8\)">/);
+  assert.match(converted?.body ?? '', /fill="#00FF00"/);
+});
+
 test('probeUpstream handles invalid or offline upstreams gracefully', async () => {
   const invalid = await probeUpstream('not-a-url');
   assert.deepEqual(invalid, { reachable: false, port: null });

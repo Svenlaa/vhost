@@ -8,7 +8,7 @@ import { FRAMEWORK_SPECS, WEB_FRAMEWORK_NAMES, prettyDriver } from '../src/drive
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
-test('scripts/setup.sh passes bash -n and uses global-scope DNS IP', async () => {
+test('scripts/setup.sh passes bash -n, uses global-scope DNS IP, and never silently adds third-party repos', async () => {
   const scriptPath = join(REPO_ROOT, 'scripts', 'setup.sh');
   execFileSync('bash', ['-n', scriptPath]);
   const content = await readFile(scriptPath, 'utf8');
@@ -18,6 +18,11 @@ test('scripts/setup.sh passes bash -n and uses global-scope DNS IP', async () =>
     .join('\n');
   assert.match(codeOnly, /198\.18\.53\.1/);
   assert.doesNotMatch(codeOnly, /169\.254\./);
+  assert.doesNotMatch(codeOnly, /\bcopr\s+enable\b/i);
+  assert.doesNotMatch(codeOnly, /\badd-apt-repository\b/i);
+  assert.doesNotMatch(codeOnly, /\bzypper\s+(?:addrepo|ar)\b/i);
+  assert.doesNotMatch(codeOnly, /\/etc\/yum\.repos\.d\//);
+  assert.doesNotMatch(codeOnly, /\/etc\/apt\/sources\.list\.d\//);
 });
 
 test('every FRAMEWORK_SPEC has consistent prettyDriver labels and dashboard icon mappings', async () => {

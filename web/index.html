@@ -112,6 +112,9 @@
         <symbol id="i-zap" viewBox="0 0 24 24">
           <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
         </symbol>
+        <symbol id="i-flame" viewBox="0 0 24 24">
+          <path d="M12 3c.5 3-2 4.5-2 7a2 2 0 0 0 4 0c0-1 .5-2 1.5-3 2 2 3.5 4.3 3.5 7a7 7 0 1 1-14 0c0-3.5 2.5-6.5 7-11z" />
+        </symbol>
         <symbol id="i-server" viewBox="0 0 24 24">
           <rect x="3" y="4" width="18" height="7" rx="2" />
           <rect x="3" y="13" width="18" height="7" rx="2" />
@@ -311,8 +314,8 @@
         <div class="field">
           <label for="link-mode">Mode</label>
           <select id="link-mode" name="mode">
-            <option value="auto">Auto-detect (Nuxt, Next, Astro, SvelteKit, Vite, Static)</option>
-            <option value="ssr">Built SSR server (managed service)</option>
+            <option value="auto">Auto-detect (Framework, Node service, Static)</option>
+            <option value="service">Managed service (background server)</option>
             <option value="proxy">Proxy to port or URL</option>
             <option value="static">Static directory</option>
           </select>

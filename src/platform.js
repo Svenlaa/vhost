@@ -4,7 +4,7 @@ import { join } from 'node:path';
 export const LAUNCHD_LABELS = {
   caddy: 'dev.vhost.caddy',
   dashboard: 'dev.vhost.dashboard',
-  ssrPrefix: 'dev.vhost.ssr.',
+  servicePrefix: 'dev.vhost.service.',
 };
 
 export function isMacOS(platform = process.platform) {

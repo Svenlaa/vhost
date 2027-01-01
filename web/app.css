@@ -509,6 +509,10 @@ kbd,
 .tone-vite,
 .tone-next,
 .tone-sveltekit { --icon-tint: var(--sapphire); }
+.tone-hono { --icon-tint: var(--peach); }
+.tone-express { --icon-tint: var(--blue); }
+.tone-fastify { --icon-tint: var(--teal); }
+.tone-koa { --icon-tint: var(--sapphire); }
 .tone-proxy { --icon-tint: var(--blue); }
 .tone-static { --icon-tint: var(--teal); }
 .tone-extension { --icon-tint: var(--pink); }

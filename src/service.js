@@ -15,11 +15,11 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_SSR_PORT_START = 4100;
-export const DEFAULT_SSR_PORT_END = 4999;
+export const DEFAULT_SERVICE_PORT_START = 4100;
+export const DEFAULT_SERVICE_PORT_END = 4999;
 export const DEFAULT_SYSTEMD_USER_DIR = join(homedir(), '.config', 'systemd', 'user');
 
-export function ssrUnitName(serverName, platform = process.platform) {
+export function serviceUnitName(serverName, platform = process.platform) {
   const slug = String(serverName ?? '')
     .toLowerCase()
     .replace(/[^a-z0-9.-]+/g, '-')
@@ -27,9 +27,9 @@ export function ssrUnitName(serverName, platform = process.platform) {
     .replace(/\.+/g, '.')
     .replace(/^[-.]+|[-.]+$/g, '') || 'app';
   if (isMacOS(platform)) {
-    return `${LAUNCHD_LABELS.ssrPrefix}${slug}`;
+    return `${LAUNCHD_LABELS.servicePrefix}${slug}`;
   }
-  return `vhost-ssr-${slug}.service`;
+  return `vhost-service-${slug}.service`;
 }
 
 export async function findStableNodePath(env = process.env) {
@@ -60,11 +60,11 @@ export async function findStableNodePath(env = process.env) {
   return process.execPath;
 }
 
-export async function allocateSsrPort(
+export async function allocateServicePort(
   usedPorts = new Set(),
   {
-    startPort = DEFAULT_SSR_PORT_START,
-    endPort = DEFAULT_SSR_PORT_END,
+    startPort = DEFAULT_SERVICE_PORT_START,
+    endPort = DEFAULT_SERVICE_PORT_END,
     host = '127.0.0.1',
   } = {},
 ) {
@@ -98,6 +98,19 @@ function assertNoControlChars(value, label) {
   }
 }
 
+function escapeSystemdSpecifiers(value, label = 'systemd value') {
+  assertNoControlChars(value, label);
+  return String(value).replace(/%/g, '%%');
+}
+
+function escapeSystemdEnvValue(value) {
+  assertNoControlChars(value, 'systemd environment value');
+  return String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/%/g, '%%');
+}
+
 function quoteSystemdArg(value) {
   assertNoControlChars(value, 'systemd argument');
   return `"${String(value)
@@ -107,34 +120,47 @@ function quoteSystemdArg(value) {
     .replace(/\$/g, '$$$$')}"`;
 }
 
-export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArgs = [], port, ssl = true, nodeBin }) {
+export function renderServiceUnit({
+  serverName,
+  projectRoot,
+  serviceEntry,
+  serviceNodeArgs = [],
+  serviceArgs = [],
+  port,
+  ssl = true,
+  nodeBin,
+}) {
   assertNoControlChars(serverName, 'serverName');
   assertNoControlChars(projectRoot, 'projectRoot');
-  assertNoControlChars(ssrEntry, 'ssrEntry');
+  assertNoControlChars(serviceEntry, 'serviceEntry');
   assertNoControlChars(nodeBin, 'nodeBin');
 
   const nodeDir = dirname(nodeBin);
-  const pathEnv = `${nodeDir}:%h/.local/bin:/usr/local/bin:/usr/bin`;
+  const pathEnv = `${escapeSystemdEnvValue(nodeDir)}:%h/.local/bin:/usr/local/bin:/usr/bin`;
   const origin = `${ssl ? 'https' : 'http'}://${serverName}`;
-  const formattedArgs = ssrArgs
+  const formattedNodeArgs = serviceNodeArgs
+    .map((arg) => quoteSystemdArg(String(arg)))
+    .join(' ');
+  const formattedArgs = serviceArgs
     .map((arg) => quoteSystemdArg(String(arg).replace(/\{port\}/g, String(port))))
     .join(' ');
   const execParts = [
     quoteSystemdArg(nodeBin),
     '--env-file-if-exists=.env',
     '--env-file-if-exists=.env.local',
-    quoteSystemdArg(ssrEntry),
+    ...(formattedNodeArgs ? [formattedNodeArgs] : []),
+    quoteSystemdArg(serviceEntry),
     ...(formattedArgs ? [formattedArgs] : []),
   ];
 
   return [
     '[Unit]',
-    `Description=vhost SSR server for ${serverName}`,
+    `Description=vhost managed service for ${escapeSystemdSpecifiers(serverName, 'serverName')}`,
     'After=network.target',
     '',
     '[Service]',
     'Type=simple',
-    `WorkingDirectory=${quoteSystemdArg(projectRoot)}`,
+    `WorkingDirectory=${escapeSystemdSpecifiers(projectRoot, 'projectRoot')}`,
     'Environment=NODE_ENV=production',
     'Environment=HOST=127.0.0.1',
     'Environment=HOSTNAME=127.0.0.1',
@@ -142,7 +168,7 @@ export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArg
     'Environment=NITRO_HOST=127.0.0.1',
     `Environment=NITRO_PORT=${port}`,
     `Environment=ORIGIN=${origin}`,
-    `Environment=${quoteSystemdArg(`PATH=${pathEnv}`)}`,
+    `Environment="PATH=${pathEnv}"`,
     `ExecStart=${execParts.join(' ')}`,
     'Restart=on-failure',
     'RestartSec=2',
@@ -163,12 +189,13 @@ function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
-export function renderLaunchdSsrPlist({
+export function renderLaunchdServicePlist({
   label,
   serverName,
   projectRoot,
-  ssrEntry,
-  ssrArgs = [],
+  serviceEntry,
+  serviceNodeArgs = [],
+  serviceArgs = [],
   port,
   ssl = true,
   nodeBin,
@@ -177,7 +204,7 @@ export function renderLaunchdSsrPlist({
   assertNoControlChars(label, 'label');
   assertNoControlChars(serverName, 'serverName');
   assertNoControlChars(projectRoot, 'projectRoot');
-  assertNoControlChars(ssrEntry, 'ssrEntry');
+  assertNoControlChars(serviceEntry, 'serviceEntry');
   assertNoControlChars(nodeBin, 'nodeBin');
   assertNoControlChars(logFile, 'logFile');
 
@@ -188,8 +215,9 @@ export function renderLaunchdSsrPlist({
     nodeBin,
     '--env-file-if-exists=.env',
     '--env-file-if-exists=.env.local',
-    ssrEntry,
-    ...ssrArgs.map((arg) => String(arg).replace(/\{port\}/g, String(port))),
+    ...serviceNodeArgs.map((arg) => String(arg)),
+    serviceEntry,
+    ...serviceArgs.map((arg) => String(arg).replace(/\{port\}/g, String(port))),
   ];
   const envEntries = [
     ['NODE_ENV', 'production'],
@@ -241,7 +269,7 @@ export function renderLaunchdSsrPlist({
   ].join('\n');
 }
 
-export class SsrServiceManager {
+export class ManagedServiceManager {
   constructor(options = {}) {
     this.platform = options.platform ?? process.platform;
     this.systemdUserDir = options.systemdUserDir ?? DEFAULT_SYSTEMD_USER_DIR;
@@ -251,7 +279,7 @@ export class SsrServiceManager {
     this.runner = options.runner ?? ((cmd, args) => execFileAsync(cmd, args, { stdio: 'inherit' }));
     this.quietRunner = options.quietRunner ?? ((cmd, args) => execFileAsync(cmd, args, { encoding: 'utf8' }));
     this.nodeBin = options.nodeBin ?? null;
-    this.portAllocator = options.portAllocator ?? ((usedPorts) => allocateSsrPort(usedPorts));
+    this.portAllocator = options.portAllocator ?? ((usedPorts) => allocateServicePort(usedPorts));
   }
 
   unitPath(unitName) {
@@ -272,23 +300,25 @@ export class SsrServiceManager {
   async installAndStart({
     serverName,
     projectRoot,
-    ssrEntry,
-    ssrArgs = [],
+    serviceEntry,
+    serviceNodeArgs = [],
+    serviceArgs = [],
     port,
     ssl = true,
-    unitName = ssrUnitName(serverName, this.platform),
+    unitName = serviceUnitName(serverName, this.platform),
   }) {
     const nodeBin = this.nodeBin ?? await findStableNodePath();
 
     if (isMacOS(this.platform)) {
       const logFile = this.logPath(unitName);
       const plistPath = this.unitPath(unitName);
-      const content = renderLaunchdSsrPlist({
+      const content = renderLaunchdServicePlist({
         label: unitName,
         serverName,
         projectRoot,
-        ssrEntry,
-        ssrArgs,
+        serviceEntry,
+        serviceNodeArgs,
+        serviceArgs,
         port,
         ssl,
         nodeBin,
@@ -309,7 +339,16 @@ export class SsrServiceManager {
       return { unitName, unitPath: plistPath, port };
     }
 
-    const content = renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArgs, port, ssl, nodeBin });
+    const content = renderServiceUnit({
+      serverName,
+      projectRoot,
+      serviceEntry,
+      serviceNodeArgs,
+      serviceArgs,
+      port,
+      ssl,
+      nodeBin,
+    });
     await mkdir(this.systemdUserDir, { recursive: true });
     await writeFile(this.unitPath(unitName), content, 'utf8');
 

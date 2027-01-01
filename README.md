@@ -2,7 +2,7 @@
 
 Local `.test` wildcard domains with automatic HTTPS and a clean web dashboard (`https://vhost.test`) for Linux and macOS. Powered by **Caddy** and **Node.js ≥ 26**.
 
-Works with static sites, Astro (`dist/` production builds with clean URLs), Nuxt, Next.js, SvelteKit, Vite, and any local port or URL.
+Works with static sites, Astro (`dist/` production builds with clean URLs), Nuxt, Next.js, SvelteKit, Vite, Node HTTP servers (Hono, Express, Fastify, Koa), and any local port or URL.
 
 ## Quick Start
 
@@ -86,7 +86,7 @@ Leave launcher fields blank to auto-detect (Linux: `code`, `cursor`, `zed`, `cod
 ## CLI Usage
 
 ```sh
-vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--ssr] [--root <dir>] [--insecure] [--preserve-host]
+vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--service] [--root <dir>] [--insecure] [--preserve-host]
 vhost proxy [site-name] <port|url> [--insecure] [--preserve-host]
 vhost unlink [site-name]
 vhost secure [site-name]
@@ -117,11 +117,12 @@ vhost dashboard --open           # Open https://vhost.test in your browser
 
 - **Nuxt**: runs `.output/server/index.mjs` as a managed `systemd --user` (Linux) or `launchd` (macOS) service (`nuxt build`), serves `.output/public` statically (`nuxt generate`), or proxies `localhost:3000`.
 - **Next.js**: runs `.next/standalone/server.js` or `next start` (`.next/BUILD_ID`) as a managed service, serves `out/` statically (`output: 'export'`), or proxies `localhost:3000`.
-- **Astro**: runs `dist/server/entry.mjs` as a managed service (SSR), serves `dist/` statically with clean URLs and `404.html`, or proxies `localhost:4321`.
+- **Astro**: runs `dist/server/entry.mjs` as a managed service, serves `dist/` statically with clean URLs and `404.html`, or proxies `localhost:4321`.
 - **SvelteKit**: runs `build/index.js` as a managed service (`adapter-node`, with `ORIGIN` set automatically), serves `build/` statically, or proxies `localhost:5173`.
 - **Vite**: serves `dist/` statically with SPA `/index.html` fallback, or proxies `localhost:5173`.
+- **Hono / Express / Fastify / Koa**: runs `package.json` `"start": "node <entry>"` (including native Node TypeScript like `node src/server.ts`) as a managed service when the entrypoint exists, or proxies `localhost:3000` (or the port from `scripts.dev`/`.env`). Passing `--service` also runs any plain Node.js project with a `"start": "node <entry>"` script as a managed service.
 
-*(Built SSR services load `.env`/`.env.local`, bind a dedicated `127.0.0.1:4100+` port, and preserve the `.test` `Host` header. Pass `--ssr` to force a built SSR server, `--static` to force static output, or use `vhost start|stop|restart|logs [site-name]` and the dashboard `⋯` menu to manage services.)*
+*(Managed services load `.env`/`.env.local`, bind a dedicated `127.0.0.1:4100+` port, and preserve the `.test` `Host` header. Pass `--service` to force a managed service, `--static` to force static output, or use `vhost start|stop|restart|logs [site-name]` and the dashboard `⋯` menu to manage services.)*
 
 ## Tests
 

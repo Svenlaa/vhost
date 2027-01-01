@@ -102,9 +102,9 @@ test('detects Astro, Next, SvelteKit, and Vite defaults', async () => {
   }
 });
 
-test('prefers static dist build for Astro unless SSR entry or explicit proxy is present', async () => {
+test('prefers static dist build for Astro unless managed service entry or explicit proxy is present', async () => {
   const staticDir = await makeTempDir();
-  const ssrDir = await makeTempDir();
+  const serviceDir = await makeTempDir();
   try {
     await writeFile(join(staticDir, 'astro.config.mjs'), 'export default {};');
     await mkdir(join(staticDir, 'dist'));
@@ -122,25 +122,25 @@ test('prefers static dist build for Astro unless SSR entry or explicit proxy is 
       upstream: 'http://localhost:4321',
     });
 
-    await writeFile(join(ssrDir, 'astro.config.mjs'), 'export default {};');
-    await mkdir(join(ssrDir, 'dist', 'server'), { recursive: true });
-    await writeFile(join(ssrDir, 'dist', 'index.html'), '<h1>hi</h1>');
-    await writeFile(join(ssrDir, 'dist', 'server', 'entry.mjs'), 'export {};');
+    await writeFile(join(serviceDir, 'astro.config.mjs'), 'export default {};');
+    await mkdir(join(serviceDir, 'dist', 'server'), { recursive: true });
+    await writeFile(join(serviceDir, 'dist', 'index.html'), '<h1>hi</h1>');
+    await writeFile(join(serviceDir, 'dist', 'server', 'entry.mjs'), 'export {};');
 
-    assert.deepEqual(await resolveTarget(ssrDir), {
-      driver: 'astro-ssr',
-      mode: 'ssr',
-      ssrEntry: join(ssrDir, 'dist', 'server', 'entry.mjs'),
+    assert.deepEqual(await resolveTarget(serviceDir), {
+      driver: 'astro-service',
+      mode: 'service',
+      serviceEntry: join(serviceDir, 'dist', 'server', 'entry.mjs'),
     });
 
-    assert.deepEqual(await resolveTarget(ssrDir, { port: 4321 }), {
+    assert.deepEqual(await resolveTarget(serviceDir, { port: 4321 }), {
       driver: 'proxy',
       mode: 'proxy',
       upstream: 'http://localhost:4321',
     });
   } finally {
     await rm(staticDir, { recursive: true, force: true });
-    await rm(ssrDir, { recursive: true, force: true });
+    await rm(serviceDir, { recursive: true, force: true });
   }
 });
 
@@ -209,37 +209,37 @@ test('rejects combining explicit proxy and static options', async () => {
       /Cannot combine proxy options/,
     );
     await assert.rejects(
-      resolveTarget(dir, { port: 3000, ssrMode: true }),
+      resolveTarget(dir, { port: 3000, serviceMode: true }),
       /Cannot combine proxy options/,
     );
     await assert.rejects(
-      resolveTarget(dir, { staticMode: true, ssrMode: true }),
-      /Cannot combine --ssr/,
+      resolveTarget(dir, { staticMode: true, serviceMode: true }),
+      /Cannot combine --service/,
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('auto-detects built Nuxt SSR and static generate outputs, and validates explicit --ssr', async () => {
-  const ssrDir = await makeTempDir();
+test('auto-detects built Nuxt managed service and static generate outputs, and validates explicit --service', async () => {
+  const serviceDir = await makeTempDir();
   const staticDir = await makeTempDir();
   const unbuiltDir = await makeTempDir();
   try {
-    await writeFile(join(ssrDir, 'nuxt.config.ts'), 'export default {};');
-    await mkdir(join(ssrDir, '.output', 'server'), { recursive: true });
-    await writeFile(join(ssrDir, '.output', 'server', 'index.mjs'), 'export {};');
+    await writeFile(join(serviceDir, 'nuxt.config.ts'), 'export default {};');
+    await mkdir(join(serviceDir, '.output', 'server'), { recursive: true });
+    await writeFile(join(serviceDir, '.output', 'server', 'index.mjs'), 'export {};');
 
-    assert.deepEqual(await resolveTarget(ssrDir), {
-      driver: 'nuxt-ssr',
-      mode: 'ssr',
-      ssrEntry: join(ssrDir, '.output', 'server', 'index.mjs'),
+    assert.deepEqual(await resolveTarget(serviceDir), {
+      driver: 'nuxt-service',
+      mode: 'service',
+      serviceEntry: join(serviceDir, '.output', 'server', 'index.mjs'),
     });
 
-    assert.deepEqual(await resolveTarget(ssrDir, { ssrMode: true }), {
-      driver: 'nuxt-ssr',
-      mode: 'ssr',
-      ssrEntry: join(ssrDir, '.output', 'server', 'index.mjs'),
+    assert.deepEqual(await resolveTarget(serviceDir, { serviceMode: true }), {
+      driver: 'nuxt-service',
+      mode: 'service',
+      serviceEntry: join(serviceDir, '.output', 'server', 'index.mjs'),
     });
 
     await writeFile(join(staticDir, 'nuxt.config.ts'), 'export default {};');
@@ -254,11 +254,11 @@ test('auto-detects built Nuxt SSR and static generate outputs, and validates exp
 
     await writeFile(join(unbuiltDir, 'nuxt.config.ts'), 'export default {};');
     await assert.rejects(
-      resolveTarget(unbuiltDir, { ssrMode: true }),
-      /Built SSR server not found/,
+      resolveTarget(unbuiltDir, { serviceMode: true }),
+      /Managed service entrypoint not found/,
     );
   } finally {
-    await rm(ssrDir, { recursive: true, force: true });
+    await rm(serviceDir, { recursive: true, force: true });
     await rm(staticDir, { recursive: true, force: true });
     await rm(unbuiltDir, { recursive: true, force: true });
   }
@@ -268,7 +268,7 @@ test('auto-detects built Next.js, SvelteKit, and Vite outputs', async () => {
   const nextStandalone = await makeTempDir();
   const nextExport = await makeTempDir();
   const nextStart = await makeTempDir();
-  const svelteSsr = await makeTempDir();
+  const svelteService = await makeTempDir();
   const svelteStatic = await makeTempDir();
   const viteStatic = await makeTempDir();
 
@@ -278,9 +278,9 @@ test('auto-detects built Next.js, SvelteKit, and Vite outputs', async () => {
     await mkdir(join(nextStandalone, '.next', 'standalone'), { recursive: true });
     await writeFile(join(nextStandalone, '.next', 'standalone', 'server.js'), '');
     assert.deepEqual(await resolveTarget(nextStandalone), {
-      driver: 'next-ssr',
-      mode: 'ssr',
-      ssrEntry: join(nextStandalone, '.next', 'standalone', 'server.js'),
+      driver: 'next-service',
+      mode: 'service',
+      serviceEntry: join(nextStandalone, '.next', 'standalone', 'server.js'),
     });
 
     // Next.js static export wins over .next/BUILD_ID
@@ -302,21 +302,21 @@ test('auto-detects built Next.js, SvelteKit, and Vite outputs', async () => {
     await mkdir(join(nextStart, 'node_modules', 'next', 'dist', 'bin'), { recursive: true });
     await writeFile(join(nextStart, 'node_modules', 'next', 'dist', 'bin', 'next'), '');
     assert.deepEqual(await resolveTarget(nextStart), {
-      driver: 'next-ssr',
-      mode: 'ssr',
-      ssrEntry: join(nextStart, 'node_modules', 'next', 'dist', 'bin', 'next'),
-      ssrArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
+      driver: 'next-service',
+      mode: 'service',
+      serviceEntry: join(nextStart, 'node_modules', 'next', 'dist', 'bin', 'next'),
+      serviceArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
     });
 
     // SvelteKit adapter-node vs static
-    await writeFile(join(svelteSsr, 'svelte.config.js'), 'export default {};');
-    await writeFile(join(svelteSsr, 'package.json'), JSON.stringify({ devDependencies: { '@sveltejs/kit': '^2.0.0' } }));
-    await mkdir(join(svelteSsr, 'build'), { recursive: true });
-    await writeFile(join(svelteSsr, 'build', 'index.js'), '');
-    assert.deepEqual(await resolveTarget(svelteSsr), {
-      driver: 'sveltekit-ssr',
-      mode: 'ssr',
-      ssrEntry: join(svelteSsr, 'build', 'index.js'),
+    await writeFile(join(svelteService, 'svelte.config.js'), 'export default {};');
+    await writeFile(join(svelteService, 'package.json'), JSON.stringify({ devDependencies: { '@sveltejs/kit': '^2.0.0' } }));
+    await mkdir(join(svelteService, 'build'), { recursive: true });
+    await writeFile(join(svelteService, 'build', 'index.js'), '');
+    assert.deepEqual(await resolveTarget(svelteService), {
+      driver: 'sveltekit-service',
+      mode: 'service',
+      serviceEntry: join(svelteService, 'build', 'index.js'),
     });
 
     await writeFile(join(svelteStatic, 'svelte.config.js'), 'export default {};');
@@ -329,7 +329,7 @@ test('auto-detects built Next.js, SvelteKit, and Vite outputs', async () => {
       documentRoot: join(svelteStatic, 'build'),
     });
 
-    // Vite static & rejects --ssr clearly
+    // Vite static & rejects --service clearly
     await writeFile(join(viteStatic, 'vite.config.ts'), 'export default {};');
     await mkdir(join(viteStatic, 'dist'), { recursive: true });
     await writeFile(join(viteStatic, 'dist', 'index.html'), '<h1>vite</h1>');
@@ -339,7 +339,7 @@ test('auto-detects built Next.js, SvelteKit, and Vite outputs', async () => {
       documentRoot: join(viteStatic, 'dist'),
     });
     await assert.rejects(
-      resolveTarget(viteStatic, { ssrMode: true }),
+      resolveTarget(viteStatic, { serviceMode: true }),
       /vite produces a static build/,
     );
   } finally {
@@ -347,10 +347,145 @@ test('auto-detects built Next.js, SvelteKit, and Vite outputs', async () => {
       rm(nextStandalone, { recursive: true, force: true }),
       rm(nextExport, { recursive: true, force: true }),
       rm(nextStart, { recursive: true, force: true }),
-      rm(svelteSsr, { recursive: true, force: true }),
+      rm(svelteService, { recursive: true, force: true }),
       rm(svelteStatic, { recursive: true, force: true }),
       rm(viteStatic, { recursive: true, force: true }),
     ]);
+  }
+});
+
+test('auto-detects Hono, Express, Fastify, and Koa Node servers and falls back to proxy when unbuilt', async () => {
+  const honoDir = await makeTempDir();
+  const expressDir = await makeTempDir();
+  const fastifyDir = await makeTempDir();
+  const koaDir = await makeTempDir();
+  const devDepOnlyDir = await makeTempDir();
+  const plainNodeDir = await makeTempDir();
+
+  try {
+    // Hono with zero-build native Node TS start script (like tealam)
+    await mkdir(join(honoDir, 'src'), { recursive: true });
+    await writeFile(join(honoDir, 'src', 'server.ts'), 'export {};\n');
+    await writeFile(join(honoDir, 'package.json'), JSON.stringify({
+      type: 'module',
+      scripts: { start: 'node src/server.ts', dev: 'node --watch src/server.ts' },
+      dependencies: { hono: '^5.0.0', '@hono/node-server': '^2.0.0' },
+    }));
+    assert.deepEqual(await resolveTarget(honoDir), {
+      driver: 'hono-service',
+      mode: 'service',
+      serviceEntry: join(honoDir, 'src', 'server.ts'),
+    });
+
+    // Express with NODE_ENV=production, node flags, redundant env-file, and script args
+    await mkdir(join(expressDir, 'dist'), { recursive: true });
+    await writeFile(join(expressDir, 'dist', 'server.js'), 'export {};\n');
+    await writeFile(join(expressDir, 'package.json'), JSON.stringify({
+      scripts: {
+        start: 'NODE_ENV=production node --enable-source-maps --env-file-if-exists=.env dist/server.js --trust-proxy',
+      },
+      dependencies: { express: '^5.0.0' },
+    }));
+    assert.deepEqual(await resolveTarget(expressDir), {
+      driver: 'express-service',
+      mode: 'service',
+      serviceEntry: join(expressDir, 'dist', 'server.js'),
+      serviceNodeArgs: ['--enable-source-maps'],
+      serviceArgs: ['--trust-proxy'],
+    });
+
+    // Fastify with unbuilt start entry falls back to proxy and reads PORT from dev script
+    await writeFile(join(fastifyDir, 'package.json'), JSON.stringify({
+      scripts: { start: 'node dist/server.js', dev: 'PORT=4040 node --watch src/server.ts' },
+      dependencies: { fastify: '^5.0.0' },
+    }));
+    assert.deepEqual(await resolveTarget(fastifyDir), {
+      driver: 'fastify',
+      mode: 'proxy',
+      upstream: 'http://localhost:4040',
+    });
+    await assert.rejects(
+      resolveTarget(fastifyDir, { serviceMode: true }),
+      /package\.json "start": "node <entry>"/,
+    );
+
+    // Koa using `node .` resolves package.json main
+    await mkdir(join(koaDir, 'src'), { recursive: true });
+    await writeFile(join(koaDir, 'src', 'app.js'), 'export {};\n');
+    await writeFile(join(koaDir, 'package.json'), JSON.stringify({
+      main: 'src/app.js',
+      scripts: { start: 'node .' },
+      dependencies: { koa: '^3.0.0' },
+    }));
+    assert.deepEqual(await resolveTarget(koaDir), {
+      driver: 'koa-service',
+      mode: 'service',
+      serviceEntry: join(koaDir, 'src', 'app.js'),
+    });
+
+    // devDependencies-only hono/express (e.g. test mock server) is NOT treated as a web server framework
+    await writeFile(join(devDepOnlyDir, 'package.json'), JSON.stringify({
+      devDependencies: { hono: '^5.0.0', express: '^5.0.0' },
+      scripts: { start: 'node cli.js' },
+    }));
+    await writeFile(join(devDepOnlyDir, 'cli.js'), '');
+    assert.deepEqual(await resolveTarget(devDepOnlyDir), {
+      driver: 'static',
+      mode: 'static',
+      documentRoot: devDepOnlyDir,
+    });
+
+    // Plain zero-dependency Node server works with explicit --service via scripts.start
+    await mkdir(join(plainNodeDir, 'src'), { recursive: true });
+    await writeFile(join(plainNodeDir, 'src', 'server.ts'), 'export {};\n');
+    await writeFile(join(plainNodeDir, 'package.json'), JSON.stringify({
+      scripts: { start: 'node src/server.ts' },
+    }));
+    assert.deepEqual(await resolveTarget(plainNodeDir, { serviceMode: true }), {
+      driver: 'service',
+      mode: 'service',
+      serviceEntry: join(plainNodeDir, 'src', 'server.ts'),
+    });
+  } finally {
+    await Promise.all([
+      rm(honoDir, { recursive: true, force: true }),
+      rm(expressDir, { recursive: true, force: true }),
+      rm(fastifyDir, { recursive: true, force: true }),
+      rm(koaDir, { recursive: true, force: true }),
+      rm(devDepOnlyDir, { recursive: true, force: true }),
+      rm(plainNodeDir, { recursive: true, force: true }),
+    ]);
+  }
+});
+
+test('rejects unsafe or non-file Node start scripts and path traversal', async () => {
+  const dir = await makeTempDir();
+  const outsideFile = join(dir, '..', `outside-${Date.now()}.js`);
+  try {
+    await writeFile(outsideFile, '');
+    await writeFile(join(dir, 'server.js'), '');
+
+    const unsafeScripts = [
+      'node server.js && echo done',
+      'node server.js --port $PORT',
+      'node -e "console.log(1)"',
+      'node --test server.js',
+      `node "../${outsideFile.split('/').at(-1)}"`,
+      'tsx server.ts',
+    ];
+
+    for (const start of unsafeScripts) {
+      await writeFile(join(dir, 'package.json'), JSON.stringify({
+        dependencies: { hono: '^5.0.0' },
+        scripts: { start },
+      }));
+      const result = await resolveTarget(dir);
+      assert.equal(result.mode, 'proxy', `expected proxy fallback for start script: ${start}`);
+      assert.equal(result.driver, 'hono');
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(outsideFile, { force: true });
   }
 });
 

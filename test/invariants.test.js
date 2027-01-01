@@ -34,8 +34,9 @@ test('every FRAMEWORK_SPEC has consistent prettyDriver labels and dashboard icon
   for (const spec of FRAMEWORK_SPECS) {
     assert.equal(prettyDriver(spec.name), spec.label);
     assert.equal(prettyDriver(`${spec.name}-static`), spec.label);
-    if (spec.builds.some((b) => b.mode === 'ssr')) {
-      assert.equal(prettyDriver(`${spec.name}-ssr`), `${spec.label} SSR`);
+    if (spec.builds.some((b) => b.mode === 'service')) {
+      assert.equal(prettyDriver(`${spec.name}-service`), `${spec.label} Service`);
+      assert.equal(prettyDriver(`${spec.name}-ssr`), `${spec.label} Service`);
     }
   }
 

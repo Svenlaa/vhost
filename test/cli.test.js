@@ -124,7 +124,7 @@ test('help lists supported commands', async () => {
   assert.match(output, /vhost setup/);
 });
 
-test('SSR CLI flags and service commands invoke vhost methods', async () => {
+test('managed service CLI flags and service commands invoke vhost methods', async () => {
   const calls = [];
   const vhost = {
     cwd: '/tmp/nuxt-app',
@@ -132,17 +132,17 @@ test('SSR CLI flags and service commands invoke vhost methods', async () => {
       calls.push(['link', opts]);
       return {
         serverName: 'nuxt-app.test',
-        driver: 'nuxt-ssr',
-        mode: 'ssr',
+        driver: 'nuxt-service',
+        mode: 'service',
         upstream: 'http://127.0.0.1:4100',
-        ssrUnit: 'vhost-ssr-nuxt-app.test.service',
+        serviceUnit: 'vhost-service-nuxt-app.test.service',
         ssl: true,
       };
     },
-    controlSsrService: async (siteName, action) => {
+    controlService: async (siteName, action) => {
       calls.push(['service', siteName, action]);
       return {
-        site: { serverName: 'nuxt-app.test', ssrUnit: 'vhost-ssr-nuxt-app.test.service' },
+        site: { serverName: 'nuxt-app.test', serviceUnit: 'vhost-service-nuxt-app.test.service' },
         serviceStatus: action === 'stop' ? 'inactive' : 'active',
       };
     },
@@ -152,6 +152,7 @@ test('SSR CLI flags and service commands invoke vhost methods', async () => {
   };
 
   const output = await captureOutput(async () => {
+    await main(['link', '--service'], { vhost });
     await main(['link', '--ssr'], { vhost });
     await main(['start', 'nuxt-app'], { vhost });
     await main(['stop', 'nuxt-app'], { vhost });
@@ -159,13 +160,14 @@ test('SSR CLI flags and service commands invoke vhost methods', async () => {
     await main(['restart'], { vhost });
   });
 
-  assert.equal(calls[0][1].ssrMode, true);
-  assert.deepEqual(calls[1], ['service', 'nuxt-app', 'start']);
-  assert.deepEqual(calls[2], ['service', 'nuxt-app', 'stop']);
-  assert.deepEqual(calls[3], ['service', 'nuxt-app', 'restart']);
-  assert.deepEqual(calls[4], ['restart-caddy']);
-  assert.match(output[0], /vhost-ssr-nuxt-app\.test\.service/);
-  assert.equal(output[4], 'Caddy restarted');
+  assert.equal(calls[0][1].serviceMode, true);
+  assert.equal(calls[1][1].serviceMode, true);
+  assert.deepEqual(calls[2], ['service', 'nuxt-app', 'start']);
+  assert.deepEqual(calls[3], ['service', 'nuxt-app', 'stop']);
+  assert.deepEqual(calls[4], ['service', 'nuxt-app', 'restart']);
+  assert.deepEqual(calls[5], ['restart-caddy']);
+  assert.match(output[0], /vhost-service-nuxt-app\.test\.service/);
+  assert.equal(output[5], 'Caddy restarted');
 });
 
 async function captureOutput(callback) {

@@ -23,7 +23,7 @@ import {
   getLaunchdDomain,
   isMacOS,
 } from './platform.js';
-import { SsrServiceManager, ssrUnitName } from './ssr.js';
+import { ManagedServiceManager, serviceUnitName } from './service.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,7 +53,7 @@ export class Vhost {
     this.nssdbDir = options.nssdbDir ?? DEFAULT_NSSDB_DIR;
     this.resolverDir = options.resolverDir;
     this.adminUrl = options.adminUrl ?? DEFAULT_ADMIN_URL;
-    this.ssrManager = options.ssrManager ?? new SsrServiceManager({
+    this.serviceManager = options.serviceManager ?? options.ssrManager ?? new ManagedServiceManager({
       platform: this.platform,
       uid: this.uid,
       runner: this.runner,
@@ -73,6 +73,7 @@ export class Vhost {
     port,
     proxy,
     staticMode = false,
+    serviceMode = false,
     ssrMode = false,
     root,
     ssl = true,
@@ -94,7 +95,7 @@ export class Vhost {
       port,
       target,
       staticMode,
-      ssrMode,
+      serviceMode: Boolean(serviceMode || ssrMode),
       root,
     });
 
@@ -102,27 +103,28 @@ export class Vhost {
       await assertDirectory(resolved.documentRoot);
     }
 
-    if (resolved.mode === 'ssr') {
-      const reusedPort = existingSite?.mode === 'ssr' ? portFromUrl(existingSite.upstream) : null;
+    if (resolved.mode === 'service') {
+      const reusedPort = existingSite?.mode === 'service' ? portFromUrl(existingSite.upstream) : null;
       const usedPorts = new Set(
         existingSites
-          .filter((candidate) => candidate.mode === 'ssr' && candidate.serverName !== existingSite?.serverName)
+          .filter((candidate) => candidate.mode === 'service' && candidate.serverName !== existingSite?.serverName)
           .map((candidate) => portFromUrl(candidate.upstream))
           .filter((value) => Number.isInteger(value)),
       );
-      const ssrPort = reusedPort && !usedPorts.has(reusedPort)
+      const servicePort = reusedPort && !usedPorts.has(reusedPort)
         ? reusedPort
-        : await this.ssrManager.allocatePort(usedPorts);
+        : await this.serviceManager.allocatePort(usedPorts);
       return {
         siteName: cleanName,
         serverName,
         projectRoot: resolvedProjectDir,
         driver: resolved.driver,
-        mode: 'ssr',
-        ssrEntry: resolved.ssrEntry,
-        ...(resolved.ssrArgs?.length ? { ssrArgs: resolved.ssrArgs } : {}),
-        ssrUnit: ssrUnitName(serverName, this.platform),
-        upstream: `http://127.0.0.1:${ssrPort}`,
+        mode: 'service',
+        serviceEntry: resolved.serviceEntry,
+        ...(resolved.serviceNodeArgs?.length ? { serviceNodeArgs: resolved.serviceNodeArgs } : {}),
+        ...(resolved.serviceArgs?.length ? { serviceArgs: resolved.serviceArgs } : {}),
+        serviceUnit: serviceUnitName(serverName, this.platform),
+        upstream: `http://127.0.0.1:${servicePort}`,
         ssl: Boolean(ssl),
         preserveHost: true,
       };
@@ -207,15 +209,15 @@ export class Vhost {
       return;
     }
 
-    const oldUnit = existingSite?.mode === 'ssr' ? existingSite.ssrUnit : null;
-    const newUnit = nextSite?.mode === 'ssr' ? nextSite.ssrUnit : null;
+    const oldUnit = existingSite?.mode === 'service' ? existingSite.serviceUnit : null;
+    const newUnit = nextSite?.mode === 'service' ? nextSite.serviceUnit : null;
 
     try {
       if (oldUnit && oldUnit !== newUnit) {
-        await this.ssrManager.remove(oldUnit);
+        await this.serviceManager.remove(oldUnit);
       }
       if (newUnit) {
-        await this.syncSsrService(nextSite);
+        await this.syncService(nextSite);
       }
     } catch (error) {
       await this.rollbackVhosts(previous);
@@ -241,23 +243,23 @@ export class Vhost {
     const next = cleanVhosts(removeManagedBlock(previous, site.serverName));
     await this.writeAndApply(previous, next, { reload });
 
-    if (reload && site.mode === 'ssr' && site.ssrUnit) {
-      await this.ssrManager.remove(site.ssrUnit);
+    if (reload && site.mode === 'service' && site.serviceUnit) {
+      await this.serviceManager.remove(site.serviceUnit);
     }
 
     return site;
   }
 
-  async controlSsrService(siteName, action) {
+  async controlService(siteName, action) {
     if (action !== 'start' && action !== 'stop' && action !== 'restart') {
       const error = new Error(`Unsupported service action: ${action}`);
       error.statusCode = 400;
       throw error;
     }
 
-    const site = await this.requireSsrSite(siteName);
-    await this.ssrManager[action](site.ssrUnit);
-    const serviceStatus = await this.ssrManager.status(site.ssrUnit);
+    const site = await this.requireServiceSite(siteName);
+    await this.serviceManager[action](site.serviceUnit);
+    const serviceStatus = await this.serviceManager.status(site.serviceUnit);
     return {
       site: withDerivedFields(site),
       serviceStatus,
@@ -265,18 +267,18 @@ export class Vhost {
   }
 
   async getSiteServiceStatus(site) {
-    if (site?.mode !== 'ssr' || !site.ssrUnit) {
+    if (site?.mode !== 'service' || !site.serviceUnit) {
       return null;
     }
-    return this.ssrManager.status(site.ssrUnit);
+    return this.serviceManager.status(site.serviceUnit);
   }
 
   async siteLogs(siteName, { lines = 50, follow = false } = {}) {
-    const site = await this.requireSsrSite(siteName);
-    await this.ssrManager.logs(site.ssrUnit, { lines, follow });
+    const site = await this.requireServiceSite(siteName);
+    await this.serviceManager.logs(site.serviceUnit, { lines, follow });
   }
 
-  async requireSsrSite(siteName) {
+  async requireServiceSite(siteName) {
     const sites = parseManagedSites(await this.readVhosts());
     const site = findSite(sites, {
       siteName,
@@ -292,8 +294,8 @@ export class Vhost {
       throw error;
     }
 
-    if (site.mode !== 'ssr' || !site.ssrUnit) {
-      const error = new Error(`${site.serverName} is not a managed SSR site`);
+    if (site.mode !== 'service' || !site.serviceUnit) {
+      const error = new Error(`${site.serverName} is not a managed service site`);
       error.statusCode = 400;
       throw error;
     }
@@ -324,22 +326,23 @@ export class Vhost {
     const next = upsertManagedBlock(previous, updated.serverName, renderVhostBlock(updated));
     await this.writeAndApply(previous, next, { reload });
 
-    if (reload && updated.mode === 'ssr' && updated.ssrUnit) {
-      await this.syncSsrService(updated);
+    if (reload && updated.mode === 'service' && updated.serviceUnit) {
+      await this.syncService(updated);
     }
 
     return updated;
   }
 
-  async syncSsrService(site) {
-    return this.ssrManager.installAndStart({
+  async syncService(site) {
+    return this.serviceManager.installAndStart({
       serverName: site.serverName,
       projectRoot: site.projectRoot,
-      ssrEntry: site.ssrEntry,
-      ssrArgs: site.ssrArgs,
+      serviceEntry: site.serviceEntry,
+      serviceNodeArgs: site.serviceNodeArgs,
+      serviceArgs: site.serviceArgs,
       port: portFromUrl(site.upstream),
       ssl: site.ssl,
-      unitName: site.ssrUnit,
+      unitName: site.serviceUnit,
     });
   }
 
@@ -348,7 +351,7 @@ export class Vhost {
       await this.writeVhosts(previous);
       await this.reload();
     } catch {
-      // Best-effort rollback after SSR start failure.
+      // Best-effort rollback after managed service start failure.
     }
   }
 
@@ -387,8 +390,8 @@ export class Vhost {
 
     if (reload) {
       for (const site of staleSites) {
-        if (site.mode === 'ssr' && site.ssrUnit) {
-          await this.ssrManager.remove(site.ssrUnit);
+        if (site.mode === 'service' && site.serviceUnit) {
+          await this.serviceManager.remove(site.serviceUnit);
         }
       }
     }

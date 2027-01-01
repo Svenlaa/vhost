@@ -37,7 +37,7 @@ export function portFromUrl(urlString) {
 }
 
 export function renderVhostBlock(site) {
-  const isUpstreamMode = site.mode === 'proxy' || site.mode === 'ssr';
+  const isUpstreamMode = site.mode === 'proxy' || site.mode === 'service';
   const meta = {
     serverName: site.serverName,
     ...(site.projectRoot ? { projectRoot: site.projectRoot } : {}),
@@ -46,11 +46,12 @@ export function renderVhostBlock(site) {
     ...(site.mode === 'static'
       ? { documentRoot: site.documentRoot }
       : { upstream: site.upstream }),
-    ...(site.mode === 'ssr'
+    ...(site.mode === 'service'
       ? {
-        ssrEntry: site.ssrEntry,
-        ...(site.ssrArgs?.length ? { ssrArgs: site.ssrArgs } : {}),
-        ssrUnit: site.ssrUnit,
+        serviceEntry: site.serviceEntry,
+        ...(site.serviceNodeArgs?.length ? { serviceNodeArgs: site.serviceNodeArgs } : {}),
+        ...(site.serviceArgs?.length ? { serviceArgs: site.serviceArgs } : {}),
+        serviceUnit: site.serviceUnit,
       }
       : {}),
     ssl: Boolean(site.ssl),
@@ -186,19 +187,29 @@ export function parseManagedSites(content) {
     if (metaMatch) {
       try {
         const meta = JSON.parse(metaMatch[1]);
-        const mode = meta.mode ?? (meta.upstream ? 'proxy' : 'static');
+        const rawMode = meta.mode ?? (meta.upstream ? 'proxy' : 'static');
+        const mode = rawMode === 'ssr' ? 'service' : rawMode;
+        const rawDriver = meta.driver ?? 'unknown';
+        const driver = rawDriver === 'ssr'
+          ? 'service'
+          : rawDriver.replace(/-ssr$/, '-service');
+        const serviceEntry = meta.serviceEntry ?? meta.ssrEntry;
+        const serviceNodeArgs = meta.serviceNodeArgs ?? meta.ssrNodeArgs;
+        const serviceArgs = meta.serviceArgs ?? meta.ssrArgs;
+        const serviceUnit = meta.serviceUnit ?? meta.ssrUnit;
         sites.push({
           serverName: meta.serverName ?? serverName,
           projectRoot: meta.projectRoot,
-          driver: meta.driver ?? 'unknown',
+          driver,
           mode,
           ...(meta.documentRoot ? { documentRoot: meta.documentRoot } : {}),
           ...(meta.upstream ? { upstream: meta.upstream } : {}),
-          ...(meta.ssrEntry ? { ssrEntry: meta.ssrEntry } : {}),
-          ...(Array.isArray(meta.ssrArgs) && meta.ssrArgs.length ? { ssrArgs: meta.ssrArgs } : {}),
-          ...(meta.ssrUnit ? { ssrUnit: meta.ssrUnit } : {}),
+          ...(serviceEntry ? { serviceEntry } : {}),
+          ...(Array.isArray(serviceNodeArgs) && serviceNodeArgs.length ? { serviceNodeArgs } : {}),
+          ...(Array.isArray(serviceArgs) && serviceArgs.length ? { serviceArgs } : {}),
+          ...(serviceUnit ? { serviceUnit } : {}),
           ssl: Boolean(meta.ssl),
-          ...(mode === 'proxy' || mode === 'ssr' ? { preserveHost: Boolean(meta.preserveHost) } : {}),
+          ...(mode === 'proxy' || mode === 'service' ? { preserveHost: Boolean(meta.preserveHost) } : {}),
         });
         continue;
       } catch {

@@ -206,7 +206,7 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
     assert.deepEqual(putCfgData.scanDirs, [altScanDir]);
     assert.equal(putCfgData.launchers.ide, 'code');
 
-    // SSR service control endpoint rejects invalid action and returns 404/400 properly
+    // Managed service control endpoint rejects invalid action and returns 404/400 properly
     const badActionRes = await fetch(`${baseUrl}/api/sites/demo.test/service`, {
       method: 'POST',
       headers: {
@@ -217,11 +217,11 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
     });
     assert.equal(badActionRes.status, 400);
 
-    const nuxtDir = join(scanDir, 'ssr-app');
+    const nuxtDir = join(scanDir, 'service-app');
     await mkdir(join(nuxtDir, '.output', 'server'), { recursive: true });
     await writeFile(join(nuxtDir, 'nuxt.config.ts'), 'export default {};');
     await writeFile(join(nuxtDir, '.output', 'server', 'index.mjs'), 'export {};');
-    vhost.ssrManager = {
+    vhost.serviceManager = {
       allocatePort: async () => 4123,
       installAndStart: async () => {},
       start: async () => {},
@@ -231,17 +231,17 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
       remove: async () => {},
     };
 
-    const ssrLinkRes = await fetch(`${baseUrl}/api/sites`, {
+    const serviceLinkRes = await fetch(`${baseUrl}/api/sites`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Vhost-Token': token,
       },
-      body: JSON.stringify({ siteName: 'ssr-app', projectDir: nuxtDir, ssrMode: true }),
+      body: JSON.stringify({ siteName: 'service-app', projectDir: nuxtDir, serviceMode: true }),
     });
-    assert.equal(ssrLinkRes.status, 201);
+    assert.equal(serviceLinkRes.status, 201);
 
-    const ssrRestartRes = await fetch(`${baseUrl}/api/sites/ssr-app.test/service`, {
+    const serviceRestartRes = await fetch(`${baseUrl}/api/sites/service-app.test/service`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -249,9 +249,9 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
       },
       body: JSON.stringify({ action: 'restart' }),
     });
-    assert.equal(ssrRestartRes.status, 200);
-    const ssrRestartData = await ssrRestartRes.json();
-    assert.equal(ssrRestartData.serviceStatus, 'active');
+    assert.equal(serviceRestartRes.status, 200);
+    const serviceRestartData = await serviceRestartRes.json();
+    assert.equal(serviceRestartData.serviceStatus, 'active');
   } finally {
     await new Promise((resolvePromise) => server.close(resolvePromise));
     await rm(root, { recursive: true, force: true });

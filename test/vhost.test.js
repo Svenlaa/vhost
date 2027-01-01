@@ -84,20 +84,37 @@ test('renderVhostBlock emits clean URL try_files and 404.html handling for stati
   });
   assert.match(viteBlock, /try_files \{path\}\.html \{path\} \{path\}\/index\.html \/index\.html/);
 
-  const nextSsrBlock = renderVhostBlock({
+  const nextServiceBlock = renderVhostBlock({
     serverName: 'next.test',
     projectRoot: '/tmp/next',
-    driver: 'next-ssr',
-    mode: 'ssr',
-    ssrEntry: '/tmp/next/node_modules/next/dist/bin/next',
-    ssrArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
-    ssrUnit: 'vhost-ssr-next-test.service',
+    driver: 'next-service',
+    mode: 'service',
+    serviceEntry: '/tmp/next/node_modules/next/dist/bin/next',
+    serviceNodeArgs: ['--enable-source-maps'],
+    serviceArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
+    serviceUnit: 'vhost-service-next.test.service',
     upstream: 'http://127.0.0.1:4101',
     ssl: true,
     preserveHost: true,
   });
-  const [parsedNext] = parseManagedSites(`# vhost:start next.test\n${nextSsrBlock}\n# vhost:end next.test\n`);
-  assert.deepEqual(parsedNext.ssrArgs, ['start', '-H', '127.0.0.1', '-p', '{port}']);
+  const [parsedNext] = parseManagedSites(`# vhost:start next.test\n${nextServiceBlock}\n# vhost:end next.test\n`);
+  assert.deepEqual(parsedNext.serviceNodeArgs, ['--enable-source-maps']);
+  assert.deepEqual(parsedNext.serviceArgs, ['start', '-H', '127.0.0.1', '-p', '{port}']);
+
+  // Backwards compatibility with legacy vhosts.caddy SSR metadata
+  const legacyBlock = `# vhost:start clipback.test
+# vhost:meta {"serverName":"clipback.test","projectRoot":"/tmp/clipback","driver":"nuxt-ssr","mode":"ssr","upstream":"http://127.0.0.1:4100","ssrEntry":"/tmp/clipback/.output/server/index.mjs","ssrUnit":"vhost-ssr-clipback.test.service","ssl":true,"preserveHost":true}
+https://clipback.test {
+    tls internal
+    reverse_proxy http://127.0.0.1:4100
+}
+# vhost:end clipback.test
+`;
+  const [parsedLegacy] = parseManagedSites(legacyBlock);
+  assert.equal(parsedLegacy.mode, 'service');
+  assert.equal(parsedLegacy.driver, 'nuxt-service');
+  assert.equal(parsedLegacy.serviceEntry, '/tmp/clipback/.output/server/index.mjs');
+  assert.equal(parsedLegacy.serviceUnit, 'vhost-ssr-clipback.test.service');
 });
 
 test('link, secure, unsecure, and unlink manage Caddyfile blocks cleanly', async () => {
@@ -276,31 +293,31 @@ test('writeAndApply rolls back vhosts.caddy if reload/validation fails', async (
   }
 });
 
-test('SSR lifecycle allocates/reuses ports, preserves Host header, controls service, and cleans up on rename/unlink', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'vhost-ssr-life-'));
+test('managed service lifecycle allocates/reuses ports, preserves Host header, controls service, and cleans up on rename/unlink', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vhost-service-life-'));
   const projectDir = join(root, 'nuxt-app');
   const vhostsFile = join(root, 'vhosts.caddy');
   await mkdir(join(projectDir, '.output', 'server'), { recursive: true });
   await writeFile(join(projectDir, 'nuxt.config.ts'), 'export default {};');
   await writeFile(join(projectDir, '.output', 'server', 'index.mjs'), 'export {};');
 
-  const ssrEvents = [];
+  const serviceEvents = [];
   let nextPort = 4100;
   let svcStatus = 'active';
-  const ssrManager = {
+  const serviceManager = {
     allocatePort: async (used) => {
       while (used.has(nextPort)) {
         nextPort += 1;
       }
       return nextPort;
     },
-    installAndStart: async (opts) => { ssrEvents.push(['install', opts]); },
-    start: async (unit) => { svcStatus = 'active'; ssrEvents.push(['start', unit]); },
-    stop: async (unit) => { svcStatus = 'inactive'; ssrEvents.push(['stop', unit]); },
-    restart: async (unit) => { svcStatus = 'active'; ssrEvents.push(['restart', unit]); },
+    installAndStart: async (opts) => { serviceEvents.push(['install', opts]); },
+    start: async (unit) => { svcStatus = 'active'; serviceEvents.push(['start', unit]); },
+    stop: async (unit) => { svcStatus = 'inactive'; serviceEvents.push(['stop', unit]); },
+    restart: async (unit) => { svcStatus = 'active'; serviceEvents.push(['restart', unit]); },
     status: async () => svcStatus,
-    remove: async (unit) => { ssrEvents.push(['remove', unit]); },
-    logs: async (unit, opts) => { ssrEvents.push(['logs', unit, opts]); },
+    remove: async (unit) => { serviceEvents.push(['remove', unit]); },
+    logs: async (unit, opts) => { serviceEvents.push(['logs', unit, opts]); },
   };
 
   const vhost = new Vhost({
@@ -308,50 +325,50 @@ test('SSR lifecycle allocates/reuses ports, preserves Host header, controls serv
     tld: 'test',
     vhostsFile,
     reloadCommand: 'caddy reload',
-    ssrManager,
+    serviceManager,
     runner: async () => {},
   });
 
   try {
     const linked = await vhost.link({ siteName: 'my-nuxt', projectDir });
-    assert.equal(linked.driver, 'nuxt-ssr');
-    assert.equal(linked.mode, 'ssr');
+    assert.equal(linked.driver, 'nuxt-service');
+    assert.equal(linked.mode, 'service');
     assert.equal(linked.upstream, 'http://127.0.0.1:4100');
     assert.equal(linked.preserveHost, true);
-    assert.equal(linked.ssrUnit, 'vhost-ssr-my-nuxt.test.service');
+    assert.equal(linked.serviceUnit, 'vhost-service-my-nuxt.test.service');
 
     const caddyText = await readFile(vhostsFile, 'utf8');
     assert.doesNotMatch(caddyText, /header_up Host/);
     assert.match(caddyText, /reverse_proxy http:\/\/127\.0\.0\.1:4100/);
 
     // Control service
-    const stopped = await vhost.controlSsrService('my-nuxt', 'stop');
+    const stopped = await vhost.controlService('my-nuxt', 'stop');
     assert.equal(stopped.serviceStatus, 'inactive');
-    const started = await vhost.controlSsrService('my-nuxt', 'start');
+    const started = await vhost.controlService('my-nuxt', 'start');
     assert.equal(started.serviceStatus, 'active');
 
     // Rename reuses port and removes old unit BEFORE starting the new unit
-    ssrEvents.length = 0;
-    const renamed = await vhost.update('my-nuxt.test', { siteName: 'nuxt-v2', projectDir, ssrMode: true });
+    serviceEvents.length = 0;
+    const renamed = await vhost.update('my-nuxt.test', { siteName: 'nuxt-v2', projectDir, serviceMode: true });
     assert.equal(renamed.upstream, 'http://127.0.0.1:4100');
-    assert.equal(renamed.ssrUnit, 'vhost-ssr-nuxt-v2.test.service');
-    const removeIdx = ssrEvents.findIndex(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-my-nuxt.test.service');
-    const installIdx = ssrEvents.findIndex(([ev, opts]) => ev === 'install' && opts.unitName === 'vhost-ssr-nuxt-v2.test.service');
-    assert.ok(removeIdx >= 0 && installIdx > removeIdx, 'old SSR unit must be removed before starting renamed unit on reused port');
+    assert.equal(renamed.serviceUnit, 'vhost-service-nuxt-v2.test.service');
+    const removeIdx = serviceEvents.findIndex(([ev, unit]) => ev === 'remove' && unit === 'vhost-service-my-nuxt.test.service');
+    const installIdx = serviceEvents.findIndex(([ev, opts]) => ev === 'install' && opts.unitName === 'vhost-service-nuxt-v2.test.service');
+    assert.ok(removeIdx >= 0 && installIdx > removeIdx, 'old service unit must be removed before starting renamed unit on reused port');
 
-    // Removing .output does NOT prune SSR site while projectRoot still exists
+    // Removing .output does NOT prune managed service site while projectRoot still exists
     await rm(join(projectDir, '.output'), { recursive: true, force: true });
     assert.deepEqual(await vhost.pruneStaleSites(), []);
 
-    // Unlink removes SSR unit
+    // Unlink removes managed service unit
     await vhost.unlink({ siteName: 'nuxt-v2.test' });
-    assert.ok(ssrEvents.some(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-nuxt-v2.test.service'));
+    assert.ok(serviceEvents.some(([ev, unit]) => ev === 'remove' && unit === 'vhost-service-nuxt-v2.test.service'));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test('upsertManagedBlock preserves literal $ sequences and SSR failure rolls back vhosts.caddy', async () => {
+test('upsertManagedBlock preserves literal $ sequences and service failure rolls back vhosts.caddy', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vhost-dollar-'));
   const dollarDir = join(root, 'app-$&-$$');
   const vhostsFile = join(root, 'vhosts.caddy');
@@ -365,7 +382,7 @@ test('upsertManagedBlock preserves literal $ sequences and SSR failure rolls bac
     vhostsFile,
     reloadCommand: 'caddy reload',
     runner: async () => {},
-    ssrManager: {
+    serviceManager: {
       allocatePort: async () => 4109,
       installAndStart: async () => { throw new Error('systemd boom'); },
       remove: async () => {},
@@ -379,12 +396,12 @@ test('upsertManagedBlock preserves literal $ sequences and SSR failure rolls bac
     const afterUpdate = await readFile(vhostsFile, 'utf8');
     assert.ok(afterUpdate.includes(dollarDir), 'path containing $& and $$ must not be expanded by String.replace');
 
-    // SSR installAndStart failure rolls back vhosts.caddy
+    // Service installAndStart failure rolls back vhosts.caddy
     await assert.rejects(
-      vhost.link({ siteName: 'broken-ssr', projectDir: dollarDir, ssrMode: true }),
+      vhost.link({ siteName: 'broken-service', projectDir: dollarDir, serviceMode: true }),
       /systemd boom/,
     );
-    assert.doesNotMatch(await readFile(vhostsFile, 'utf8'), /broken-ssr\.test/);
+    assert.doesNotMatch(await readFile(vhostsFile, 'utf8'), /broken-service\.test/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

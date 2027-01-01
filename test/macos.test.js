@@ -15,10 +15,10 @@ import {
   getSetupCommand,
 } from '../src/platform.js';
 import {
-  SsrServiceManager,
-  renderLaunchdSsrPlist,
-  ssrUnitName,
-} from '../src/ssr.js';
+  ManagedServiceManager,
+  renderLaunchdServicePlist,
+  serviceUnitName,
+} from '../src/service.js';
 import { Vhost } from '../src/vhost.js';
 
 test('platform helpers return macOS paths and commands for darwin', () => {
@@ -32,39 +32,41 @@ test('platform helpers return macOS paths and commands for darwin', () => {
     getDefaultRestartCommand({ platform: 'darwin', uid: 501 }),
     `launchctl kickstart -k gui/501/${LAUNCHD_LABELS.caddy}`,
   );
-  assert.equal(ssrUnitName('clipback-site.test', 'darwin'), 'dev.vhost.ssr.clipback-site.test');
+  assert.equal(serviceUnitName('clipback-site.test', 'darwin'), 'dev.vhost.service.clipback-site.test');
 });
 
-test('renderLaunchdSsrPlist produces valid XML plist with env vars and XML escaping', () => {
-  const plist = renderLaunchdSsrPlist({
-    label: 'dev.vhost.ssr.demo.test',
+test('renderLaunchdServicePlist produces valid XML plist with env vars and XML escaping', () => {
+  const plist = renderLaunchdServicePlist({
+    label: 'dev.vhost.service.demo.test',
     serverName: 'demo.test',
     projectRoot: '/Users/dev/Code/a&b',
-    ssrEntry: '/Users/dev/Code/a&b/.output/server/index.mjs',
-    ssrArgs: ['start', '-p', '{port}'],
+    serviceEntry: '/Users/dev/Code/a&b/.output/server/index.mjs',
+    serviceNodeArgs: ['--enable-source-maps'],
+    serviceArgs: ['start', '-p', '{port}'],
     port: 4103,
     ssl: true,
     nodeBin: '/opt/homebrew/bin/node',
-    logFile: '/Users/dev/Library/Logs/vhost/dev.vhost.ssr.demo.test.log',
+    logFile: '/Users/dev/Library/Logs/vhost/dev.vhost.service.demo.test.log',
   });
 
-  assert.match(plist, /<key>Label<\/key>\n  <string>dev\.vhost\.ssr\.demo\.test<\/string>/);
+  assert.match(plist, /<key>Label<\/key>\n  <string>dev\.vhost\.service\.demo\.test<\/string>/);
   assert.match(plist, /<string>\/Users\/dev\/Code\/a&amp;b<\/string>/);
   assert.match(plist, /<string>--env-file-if-exists=\.env<\/string>/);
+  assert.match(plist, /<string>--enable-source-maps<\/string>\n    <string>\/Users\/dev\/Code\/a&amp;b\/\.output\/server\/index\.mjs<\/string>/);
   assert.match(plist, /<string>4103<\/string>/);
   assert.match(plist, /<key>ORIGIN<\/key>\n    <string>https:\/\/demo\.test<\/string>/);
   assert.match(plist, /<key>StandardOutPath<\/key>/);
   assert.match(plist, /<key>SuccessfulExit<\/key>\n    <false\/>/);
 });
 
-test('SsrServiceManager manages launchd plist lifecycle on darwin', async () => {
-  const tempDir = await mkdtemp(join(tmpdir(), 'vhost-macos-ssr-'));
+test('ManagedServiceManager manages launchd plist lifecycle on darwin', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'vhost-macos-service-'));
   const launchAgentsDir = join(tempDir, 'LaunchAgents');
   const logsDir = join(tempDir, 'Logs');
   const calls = [];
   let running = true;
 
-  const manager = new SsrServiceManager({
+  const manager = new ManagedServiceManager({
     platform: 'darwin',
     uid: 501,
     launchAgentsDir,
@@ -79,7 +81,7 @@ test('SsrServiceManager manages launchd plist lifecycle on darwin', async () => 
         if (!running) {
           throw new Error('Could not find service');
         }
-        return { stdout: 'gui/501/dev.vhost.ssr.demo.test = {\n  state = running\n}\n' };
+        return { stdout: 'gui/501/dev.vhost.service.demo.test = {\n  state = running\n}\n' };
       }
       return { stdout: '' };
     },
@@ -89,11 +91,11 @@ test('SsrServiceManager manages launchd plist lifecycle on darwin', async () => 
     const installed = await manager.installAndStart({
       serverName: 'demo.test',
       projectRoot: '/Users/dev/demo',
-      ssrEntry: '/Users/dev/demo/.output/server/index.mjs',
+      serviceEntry: '/Users/dev/demo/.output/server/index.mjs',
       port: 4102,
     });
-    assert.equal(installed.unitName, 'dev.vhost.ssr.demo.test');
-    assert.equal(installed.unitPath, join(launchAgentsDir, 'dev.vhost.ssr.demo.test.plist'));
+    assert.equal(installed.unitName, 'dev.vhost.service.demo.test');
+    assert.equal(installed.unitPath, join(launchAgentsDir, 'dev.vhost.service.demo.test.plist'));
     assert.equal(existsSync(installed.unitPath), true);
     assert.match(await readFile(installed.unitPath, 'utf8'), /<string>4102<\/string>/);
 

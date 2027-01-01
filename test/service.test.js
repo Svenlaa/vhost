@@ -6,29 +6,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-  SsrServiceManager,
-  allocateSsrPort,
-  renderSsrServiceUnit,
-  ssrUnitName,
-} from '../src/ssr.js';
+  ManagedServiceManager,
+  allocateServicePort,
+  renderServiceUnit,
+  serviceUnitName,
+} from '../src/service.js';
 
-test('ssrUnitName sanitizes server names into valid systemd unit names without dot/hyphen collisions', () => {
-  assert.equal(ssrUnitName('clipback-site.test'), 'vhost-ssr-clipback-site.test.service');
-  assert.equal(ssrUnitName('My App_1.internal'), 'vhost-ssr-my-app-1.internal.service');
-  assert.notEqual(ssrUnitName('foo-bar.test'), ssrUnitName('foo.bar.test'));
-  assert.equal(ssrUnitName('...'), 'vhost-ssr-app.service');
+test('serviceUnitName sanitizes server names into valid systemd unit names without dot/hyphen collisions', () => {
+  assert.equal(serviceUnitName('clipback-site.test'), 'vhost-service-clipback-site.test.service');
+  assert.equal(serviceUnitName('My App_1.internal'), 'vhost-service-my-app-1.internal.service');
+  assert.notEqual(serviceUnitName('foo-bar.test'), serviceUnitName('foo.bar.test'));
+  assert.equal(serviceUnitName('...'), 'vhost-service-app.service');
 });
 
-test('renderSsrServiceUnit produces production systemd unit with env-file support', () => {
-  const unit = renderSsrServiceUnit({
+test('renderServiceUnit produces production systemd unit with env-file support', () => {
+  const unit = renderServiceUnit({
     serverName: 'clipback.test',
     projectRoot: '/home/devuser/dev/clipback',
-    ssrEntry: '/home/devuser/dev/clipback/.output/server/index.mjs',
+    serviceEntry: '/home/devuser/dev/clipback/.output/server/index.mjs',
     port: 4102,
     nodeBin: '/usr/bin/node',
   });
 
-  assert.match(unit, /WorkingDirectory="\/home\/devuser\/dev\/clipback"/);
+  assert.match(unit, /Description=vhost managed service for clipback\.test\n/);
+  assert.match(unit, /WorkingDirectory=\/home\/devuser\/dev\/clipback\n/);
   assert.match(unit, /Environment=NODE_ENV=production/);
   assert.match(unit, /Environment=HOST=127\.0\.0\.1/);
   assert.match(unit, /Environment=HOSTNAME=127\.0\.0\.1/);
@@ -36,50 +37,65 @@ test('renderSsrServiceUnit produces production systemd unit with env-file suppor
   assert.match(unit, /Environment=NITRO_HOST=127\.0\.0\.1/);
   assert.match(unit, /Environment=NITRO_PORT=4102/);
   assert.match(unit, /Environment=ORIGIN=https:\/\/clipback\.test/);
-  assert.match(unit, /Environment="PATH=.*"/);
+  assert.match(unit, /Environment="PATH=\/usr\/bin:%h\/\.local\/bin:\/usr\/local\/bin:\/usr\/bin"/);
   assert.match(unit, /ExecStart="\/usr\/bin\/node" --env-file-if-exists=\.env --env-file-if-exists=\.env\.local "\/home\/devuser\/dev\/clipback\/\.output\/server\/index\.mjs"/);
   assert.match(unit, /Restart=on-failure/);
   assert.match(unit, /WantedBy=default\.target/);
 
-  const dollarUnit = renderSsrServiceUnit({
+  const dollarUnit = renderServiceUnit({
     serverName: 'dollar.test',
-    projectRoot: '/tmp/$HOME/app',
-    ssrEntry: '/tmp/$HOME/app/server.js',
+    projectRoot: '/tmp/$HOME/100%/app',
+    serviceEntry: '/tmp/$HOME/100%/app/server.js',
     port: 4106,
     nodeBin: '/usr/bin/node',
   });
-  assert.match(dollarUnit, /WorkingDirectory="\/tmp\/\$\$HOME\/app"/);
+  assert.match(dollarUnit, /WorkingDirectory=\/tmp\/\$HOME\/100%%\/app\n/);
+  assert.match(dollarUnit, /ExecStart="\/usr\/bin\/node" --env-file-if-exists=\.env --env-file-if-exists=\.env\.local "\/tmp\/\$\$HOME\/100%%\/app\/server\.js"/);
   assert.throws(
-    () => renderSsrServiceUnit({
+    () => renderServiceUnit({
       serverName: 'bad.test',
       projectRoot: '/tmp/app\nExecStart=/bin/sh',
-      ssrEntry: '/tmp/app/server.js',
+      serviceEntry: '/tmp/app/server.js',
       port: 4107,
       nodeBin: '/usr/bin/node',
     }),
     /newlines/,
   );
 
-  const nextUnit = renderSsrServiceUnit({
+  const nextUnit = renderServiceUnit({
     serverName: 'web.test',
     projectRoot: '/home/devuser/dev/web',
-    ssrEntry: '/home/devuser/dev/web/node_modules/next/dist/bin/next',
-    ssrArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
+    serviceEntry: '/home/devuser/dev/web/node_modules/next/dist/bin/next',
+    serviceArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
     port: 4105,
     ssl: false,
     nodeBin: '/usr/bin/node',
   });
   assert.match(nextUnit, /Environment=ORIGIN=http:\/\/web\.test/);
   assert.match(nextUnit, /"\/home\/devuser\/dev\/web\/node_modules\/next\/dist\/bin\/next" "start" "-H" "127\.0\.0\.1" "-p" "4105"/);
+
+  const honoUnit = renderServiceUnit({
+    serverName: 'tealam.test',
+    projectRoot: '/home/devuser/dev/tealam',
+    serviceEntry: '/home/devuser/dev/tealam/src/server.ts',
+    serviceNodeArgs: ['--enable-source-maps'],
+    serviceArgs: ['--verbose'],
+    port: 4108,
+    nodeBin: '/usr/bin/node',
+  });
+  assert.match(
+    honoUnit,
+    /ExecStart="\/usr\/bin\/node" --env-file-if-exists=\.env --env-file-if-exists=\.env\.local "--enable-source-maps" "\/home\/devuser\/dev\/tealam\/src\/server\.ts" "--verbose"/,
+  );
 });
 
-test('allocateSsrPort skips used and already-bound ports', async () => {
+test('allocateServicePort skips used and already-bound ports', async () => {
   const blocker = net.createServer();
   await new Promise((resolvePromise) => blocker.listen(0, '127.0.0.1', resolvePromise));
   const blockedPort = blocker.address().port;
 
   try {
-    const port = await allocateSsrPort(new Set([blockedPort - 1]), {
+    const port = await allocateServicePort(new Set([blockedPort - 1]), {
       startPort: blockedPort - 1,
       endPort: blockedPort + 5,
     });
@@ -89,12 +105,12 @@ test('allocateSsrPort skips used and already-bound ports', async () => {
   }
 });
 
-test('SsrServiceManager manages unit file lifecycle via injected runner', async () => {
-  const systemdUserDir = await mkdtemp(join(tmpdir(), 'vhost-ssr-units-'));
+test('ManagedServiceManager manages unit file lifecycle via injected runner', async () => {
+  const systemdUserDir = await mkdtemp(join(tmpdir(), 'vhost-service-units-'));
   const calls = [];
   let activeState = 'active';
 
-  const manager = new SsrServiceManager({
+  const manager = new ManagedServiceManager({
     systemdUserDir,
     nodeBin: '/usr/bin/node',
     runner: async (cmd, args) => calls.push(['run', cmd, args]),
@@ -116,10 +132,10 @@ test('SsrServiceManager manages unit file lifecycle via injected runner', async 
     const installed = await manager.installAndStart({
       serverName: 'demo.test',
       projectRoot: '/tmp/demo',
-      ssrEntry: '/tmp/demo/.output/server/index.mjs',
+      serviceEntry: '/tmp/demo/.output/server/index.mjs',
       port: 4100,
     });
-    assert.equal(installed.unitName, 'vhost-ssr-demo.test.service');
+    assert.equal(installed.unitName, 'vhost-service-demo.test.service');
     assert.equal(existsSync(installed.unitPath), true);
     assert.match(await readFile(installed.unitPath, 'utf8'), /PORT=4100/);
 

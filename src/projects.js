@@ -175,7 +175,7 @@ export async function classifyProject(projectPath, detected, selfRoot = SELF_ROO
     };
   }
 
-  if (WEB_FRAMEWORK_NAMES.has(detected.driver.replace(/-(?:static|ssr)$/, ''))) {
+  if (WEB_FRAMEWORK_NAMES.has(detected.driver.replace(/-(?:static|service|ssr)$/, ''))) {
     return {
       kind: 'web',
       kindLabel: prettyDriver(detected.driver),
@@ -337,8 +337,9 @@ export async function scanProjects({
         faviconUrl,
         ...(detected.upstream ? { upstream: detected.upstream } : {}),
         ...(detected.documentRoot ? { documentRoot: detected.documentRoot } : {}),
-        ...(detected.ssrEntry ? { ssrEntry: detected.ssrEntry } : {}),
-        ...(detected.ssrArgs?.length ? { ssrArgs: detected.ssrArgs } : {}),
+        ...(detected.serviceEntry ? { serviceEntry: detected.serviceEntry } : {}),
+        ...(detected.serviceNodeArgs?.length ? { serviceNodeArgs: detected.serviceNodeArgs } : {}),
+        ...(detected.serviceArgs?.length ? { serviceArgs: detected.serviceArgs } : {}),
         ...(live ? { live } : {}),
         git,
         linkedServerNames: matchingSites.map((site) => site.serverName),

@@ -76,12 +76,12 @@ export async function main(argv, options = {}) {
 
 async function link(vhost, args) {
   const { flags, values, positional } = parseArgs(args, {
-    booleanFlags: ['insecure', 'static', 'ssr', 'preserve-host'],
+    booleanFlags: ['insecure', 'static', 'service', 'ssr', 'preserve-host'],
     valueFlags: ['port', 'proxy', 'root'],
   });
 
   if (positional.length > 2) {
-    throw usageError('Usage: vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--ssr] [--root <dir>] [--insecure] [--preserve-host]');
+    throw usageError('Usage: vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--service] [--root <dir>] [--insecure] [--preserve-host]');
   }
 
   let siteName;
@@ -113,7 +113,7 @@ async function link(vhost, args) {
     port: values.port,
     proxy: values.proxy,
     staticMode: Boolean(flags.static),
-    ssrMode: Boolean(flags.ssr),
+    serviceMode: Boolean(flags.service || flags.ssr),
     root: values.root,
     ssl: !flags.insecure,
     preserveHost: Boolean(flags['preserve-host']),
@@ -183,8 +183,8 @@ async function start(vhost, args) {
     throw usageError('Usage: vhost start [site-name]');
   }
 
-  const { site, serviceStatus } = await vhost.controlSsrService(positional[0], 'start');
-  console.log(`Started ${site.serverName} (${site.ssrUnit}: ${serviceStatus})`);
+  const { site, serviceStatus } = await vhost.controlService(positional[0], 'start');
+  console.log(`Started ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
 }
 
 async function stop(vhost, args) {
@@ -193,8 +193,8 @@ async function stop(vhost, args) {
     throw usageError('Usage: vhost stop [site-name]');
   }
 
-  const { site, serviceStatus } = await vhost.controlSsrService(positional[0], 'stop');
-  console.log(`Stopped ${site.serverName} (${site.ssrUnit}: ${serviceStatus})`);
+  const { site, serviceStatus } = await vhost.controlService(positional[0], 'stop');
+  console.log(`Stopped ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
 }
 
 async function restart(vhost, args) {
@@ -204,8 +204,8 @@ async function restart(vhost, args) {
   }
 
   if (positional.length === 1) {
-    const { site, serviceStatus } = await vhost.controlSsrService(positional[0], 'restart');
-    console.log(`Restarted ${site.serverName} (${site.ssrUnit}: ${serviceStatus})`);
+    const { site, serviceStatus } = await vhost.controlService(positional[0], 'restart');
+    console.log(`Restarted ${site.serverName} (${site.serviceUnit}: ${serviceStatus})`);
     return;
   }
 
@@ -398,7 +398,7 @@ function help() {
   console.log(`vhost
 
 Usage:
-  vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--ssr] [--root <dir>] [--insecure] [--preserve-host]
+  vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--service] [--root <dir>] [--insecure] [--preserve-host]
   vhost proxy [site-name] <port|url> [--insecure] [--preserve-host]
   vhost unlink [site-name]
   vhost secure [site-name]
@@ -424,8 +424,8 @@ Defaults:
 
 function printLinked(site) {
   const scheme = site.ssl ? 'https' : 'http';
-  if (site.mode === 'ssr') {
-    console.log(`Linked ${scheme}://${site.serverName} -> ${site.upstream} (${site.driver}, service ${site.ssrUnit})`);
+  if (site.mode === 'service') {
+    console.log(`Linked ${scheme}://${site.serverName} -> ${site.upstream} (${site.driver}, service ${site.serviceUnit})`);
     return;
   }
   const target = site.mode === 'proxy' ? site.upstream : site.documentRoot;

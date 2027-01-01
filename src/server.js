@@ -163,11 +163,11 @@ async function handleRequest(req, res, ctx) {
     const [sites, projects] = await Promise.all([
       Promise.all(rawSites.map(async (site) => {
         const iconDir = site.projectRoot ?? site.documentRoot;
-        const isUpstream = site.mode === 'proxy' || site.mode === 'ssr';
+        const isUpstream = site.mode === 'proxy' || site.mode === 'service';
         const [git, live, serviceStatus, favicon] = await Promise.all([
           getGitInfo(iconDir),
           isUpstream ? probeUpstream(site.upstream) : Promise.resolve(null),
-          site.mode === 'ssr' ? ctx.vhost.getSiteServiceStatus(site) : Promise.resolve(null),
+          site.mode === 'service' ? ctx.vhost.getSiteServiceStatus(site) : Promise.resolve(null),
           findProjectFavicon(iconDir),
         ]);
         return {
@@ -223,7 +223,7 @@ async function handleRequest(req, res, ctx) {
           port: body.port !== undefined && body.port !== null && body.port !== '' ? String(body.port) : undefined,
           proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
           staticMode: Boolean(body.staticMode),
-          ssrMode: Boolean(body.ssrMode),
+          serviceMode: Boolean(body.serviceMode || body.ssrMode),
           root: typeof body.root === 'string' && body.root.trim() ? body.root.trim() : undefined,
           ssl: body.ssl === undefined ? true : Boolean(body.ssl),
           preserveHost: Boolean(body.preserveHost),
@@ -263,7 +263,7 @@ async function handleRequest(req, res, ctx) {
         return;
       }
       try {
-        const result = await ctx.vhost.controlSsrService(serverName, body.action);
+        const result = await ctx.vhost.controlService(serverName, body.action);
         sendJson(res, 200, result);
       } catch (error) {
         sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
@@ -283,7 +283,7 @@ async function handleRequest(req, res, ctx) {
           port: body.port !== undefined && body.port !== null && body.port !== '' ? String(body.port) : undefined,
           proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
           staticMode: Boolean(body.staticMode),
-          ssrMode: Boolean(body.ssrMode),
+          serviceMode: Boolean(body.serviceMode || body.ssrMode),
           root: typeof body.root === 'string' && body.root.trim() ? body.root.trim() : undefined,
           ssl: body.ssl === undefined ? true : Boolean(body.ssl),
           preserveHost: Boolean(body.preserveHost),

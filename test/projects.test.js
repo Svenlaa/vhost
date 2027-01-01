@@ -90,6 +90,47 @@ test('scanProjects classifies web, android, extension, userscript, and dashboard
   }
 });
 
+test('scanProjects classifies Hono/Node server projects as web-linkable and ignores devDependency-only repos', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vhost-node-scan-'));
+  try {
+    const honoDir = join(root, 'tealam');
+    const mockLibDir = join(root, 'mock-lib');
+
+    await Promise.all([
+      mkdir(join(honoDir, 'src'), { recursive: true }),
+      mkdir(join(honoDir, 'public'), { recursive: true }),
+      mkdir(mockLibDir, { recursive: true }),
+    ]);
+    await Promise.all([
+      writeFile(join(honoDir, 'src', 'server.ts'), 'export {};\n'),
+      writeFile(join(honoDir, 'public', 'favicon.svg'), '<svg/>'),
+      writeFile(join(honoDir, 'package.json'), JSON.stringify({
+        type: 'module',
+        scripts: { start: 'node src/server.ts', dev: 'node --watch src/server.ts' },
+        dependencies: { hono: '^5.0.0', '@hono/node-server': '^2.2.0' },
+      })),
+      writeFile(join(mockLibDir, 'package.json'), JSON.stringify({
+        devDependencies: { hono: '^5.0.0' },
+      })),
+    ]);
+
+    const projects = await scanProjects({ scanDirs: [root] });
+    const byName = Object.fromEntries(projects.map((p) => [p.name, p]));
+
+    assert.equal(byName.tealam.kind, 'web');
+    assert.equal(byName.tealam.kindLabel, 'Hono Service');
+    assert.equal(byName.tealam.webLinkable, true);
+    assert.equal(byName.tealam.driver, 'hono-service');
+    assert.equal(byName.tealam.mode, 'service');
+    assert.equal(byName.tealam.serviceEntry, join(honoDir, 'src', 'server.ts'));
+
+    assert.equal(byName['mock-lib'].kind, 'repo');
+    assert.equal(byName['mock-lib'].webLinkable, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('findProjectFavicon discovers icons from manifests, HTML links, and directory scan', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vhost-fav-'));
   try {

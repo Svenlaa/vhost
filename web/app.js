@@ -551,7 +551,7 @@ function itemVisual(item) {
     return { icon: 'i-folder', tone: 'tone-repo' };
   }
 
-  const baseDriver = String(item.driver ?? '').replace(/-(?:static|ssr)$/, '');
+  const baseDriver = String(item.driver ?? '').replace(/-(?:static|service|ssr)$/, '');
   switch (baseDriver) {
     case 'nuxt':
       return { icon: 'i-layers', tone: 'tone-nuxt' };
@@ -563,6 +563,16 @@ function itemVisual(item) {
       return { icon: 'i-code', tone: 'tone-next' };
     case 'sveltekit':
       return { icon: 'i-zap', tone: 'tone-sveltekit' };
+    case 'hono':
+      return { icon: 'i-flame', tone: 'tone-hono' };
+    case 'express':
+      return { icon: 'i-server', tone: 'tone-express' };
+    case 'fastify':
+      return { icon: 'i-zap', tone: 'tone-fastify' };
+    case 'koa':
+      return { icon: 'i-server', tone: 'tone-koa' };
+    case 'service':
+    case 'ssr':
     case 'proxy':
       return { icon: 'i-server', tone: 'tone-proxy' };
     default:
@@ -578,14 +588,14 @@ function shortenPath(path) {
 }
 
 function formatTarget(item) {
-  if ((item.mode === 'proxy' || item.mode === 'ssr') && item.upstream) {
+  if ((item.mode === 'proxy' || item.mode === 'service') && item.upstream) {
     return item.upstream.replace(/^https?:\/\//, '');
   }
-  if (item.mode === 'ssr' && item.ssrEntry) {
-    if (item.ssrEntry.endsWith('/next')) {
+  if (item.mode === 'service' && item.serviceEntry) {
+    if (item.serviceEntry.endsWith('/next')) {
       return 'next start';
     }
-    return relativeSubdir(item.path, item.ssrEntry) || shortenPath(item.ssrEntry);
+    return relativeSubdir(item.path, item.serviceEntry) || shortenPath(item.serviceEntry);
   }
   return shortenPath(item.documentRoot);
 }
@@ -646,7 +656,7 @@ function buildSiteRow(site, index) {
   title.append(document.createTextNode(site.serverName), extIcon);
   titleLine.append(title);
 
-  if ((site.mode === 'proxy' || site.mode === 'ssr') && site.live) {
+  if ((site.mode === 'proxy' || site.mode === 'service') && site.live) {
     titleLine.append(createLivePill(site.live, site.serviceStatus));
   }
   if (!site.ssl) {
@@ -690,16 +700,16 @@ function buildSiteRow(site, index) {
       }),
     );
   }
-  if (site.mode === 'ssr') {
+  if (site.mode === 'service') {
     const isRunning = site.serviceStatus === 'active' || site.live?.reachable;
     menu.append(
-      createMenuItem('i-refresh', 'Restart server', () => {
+      createMenuItem('i-refresh', 'Restart service', () => {
         closePopover(menu);
         handleSiteService(site, 'restart');
       }),
       createMenuItem(
         isRunning ? 'i-server' : 'i-zap',
-        isRunning ? 'Stop server' : 'Start server',
+        isRunning ? 'Stop service' : 'Start service',
         () => {
           closePopover(menu);
           handleSiteService(site, isRunning ? 'stop' : 'start');
@@ -764,8 +774,8 @@ function buildWebAppRow(project, index) {
     const targetSpan = createEl('span', 'meta-path mono', targetText);
     targetSpan.title = project.mode === 'proxy'
       ? project.upstream
-      : project.mode === 'ssr'
-        ? project.ssrEntry
+      : project.mode === 'service'
+        ? project.serviceEntry
         : project.documentRoot;
     meta.append(targetSpan);
   }
@@ -1021,8 +1031,8 @@ function openLinkDialogForSite(site) {
   elements.linkProjectDir.value = site.projectRoot ?? site.documentRoot ?? '';
   elements.linkMode.value = site.mode === 'proxy'
     ? 'proxy'
-    : site.mode === 'ssr'
-      ? 'ssr'
+    : site.mode === 'service'
+      ? 'service'
       : 'static';
   elements.linkProxy.value = site.upstream ?? '';
   elements.linkRoot.value = site.mode === 'static'
@@ -1050,8 +1060,8 @@ async function handleLinkSubmit(event) {
 
   if (mode === 'proxy') {
     payload.proxy = elements.linkProxy.value.trim();
-  } else if (mode === 'ssr') {
-    payload.ssrMode = true;
+  } else if (mode === 'service') {
+    payload.serviceMode = true;
   } else if (mode === 'static') {
     payload.staticMode = true;
     const root = elements.linkRoot.value.trim();

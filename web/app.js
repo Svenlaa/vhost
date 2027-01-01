@@ -522,6 +522,7 @@ function matchesQuery(item) {
     item.projectRoot,
     item.path,
     item.git?.branch,
+    item.git?.provider,
     item.git?.repoWebUrl,
   ]
     .filter(Boolean)
@@ -682,7 +683,7 @@ function buildSiteRow(site, index) {
 
   const actions = createEl('div', 'row-actions');
   const targetDir = site.projectRoot ?? site.documentRoot;
-  appendPrimaryActionButtons(actions, targetDir, site.git?.repoWebUrl);
+  appendPrimaryActionButtons(actions, targetDir, site.git);
 
   const menuId = `site-menu-${index}`;
   const menuBtn = createIconButton('i-more', `More actions for ${site.serverName}`);
@@ -708,7 +709,7 @@ function buildSiteRow(site, index) {
         handleSiteService(site, 'restart');
       }),
       createMenuItem(
-        isRunning ? 'i-server' : 'i-zap',
+        isRunning ? 'i-square' : 'i-play',
         isRunning ? 'Stop service' : 'Start service',
         () => {
           closePopover(menu);
@@ -790,7 +791,7 @@ function buildWebAppRow(project, index) {
   main.append(iconWrap, info);
 
   const actions = createEl('div', 'row-actions');
-  appendPrimaryActionButtons(actions, project.path, project.git?.repoWebUrl);
+  appendPrimaryActionButtons(actions, project.path, project.git);
 
   const linkBtn = createEl('button', 'btn btn-link-soft');
   linkBtn.type = 'button';
@@ -862,7 +863,7 @@ function buildOtherProjectRow(project, index) {
   main.append(iconWrap, info);
 
   const actions = createEl('div', 'row-actions');
-  appendPrimaryActionButtons(actions, project.path, project.git?.repoWebUrl);
+  appendPrimaryActionButtons(actions, project.path, project.git);
 
   const menuId = `other-menu-${index}`;
   const menuBtn = createIconButton('i-more', `More actions for ${project.name}`);
@@ -895,7 +896,25 @@ function buildOtherProjectRow(project, index) {
   return row;
 }
 
-function appendPrimaryActionButtons(container, dirPath, repoWebUrl) {
+const GIT_PROVIDER_VISUALS = {
+  github: { icon: 'i-git-github', label: 'GitHub' },
+  gitlab: { icon: 'i-git-gitlab', label: 'GitLab' },
+  bitbucket: { icon: 'i-git-bitbucket', label: 'Bitbucket' },
+  codeberg: { icon: 'i-git-codeberg', label: 'Codeberg' },
+  forgejo: { icon: 'i-git-forgejo', label: 'Forgejo' },
+  gitea: { icon: 'i-git-gitea', label: 'Gitea' },
+  sourcehut: { icon: 'i-git-sourcehut', label: 'SourceHut' },
+  tangled: { icon: 'i-git-tangled', label: 'Tangled' },
+};
+
+function gitProviderVisual(provider) {
+  if (provider && Object.hasOwn(GIT_PROVIDER_VISUALS, provider)) {
+    return GIT_PROVIDER_VISUALS[provider];
+  }
+  return { icon: 'i-git-generic', label: null };
+}
+
+function appendPrimaryActionButtons(container, dirPath, git) {
   if (dirPath) {
     if (state.launchers.ide) {
       const ideBtn = createActionButton('i-code', 'IDE', 'tone-ide', 'Open in IDE');
@@ -916,9 +935,12 @@ function appendPrimaryActionButtons(container, dirPath, repoWebUrl) {
     }
   }
 
+  const repoWebUrl = git?.repoWebUrl;
   if (repoWebUrl) {
-    const gitLink = createExternalLink(repoWebUrl, 'act-btn', 'Open Git repository');
-    gitLink.append(createIcon('i-git-repo'), createEl('span', '', 'Git'));
+    const provider = gitProviderVisual(git?.provider);
+    const title = provider.label ? `Open on ${provider.label}` : 'Open Git repository';
+    const gitLink = createExternalLink(repoWebUrl, 'act-btn', title);
+    gitLink.append(createIcon(provider.icon), createEl('span', '', 'Git'));
     container.append(gitLink);
   }
 }
@@ -954,7 +976,7 @@ function createIcon(symbolId) {
   svg.setAttribute('class', 'icon');
   svg.setAttribute('aria-hidden', 'true');
   const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#${symbolId}`);
+  use.setAttribute('href', `/icons.svg#${symbolId}`);
   svg.append(use);
   return svg;
 }

@@ -18,6 +18,26 @@ export function getDefaultScanDirs(configFile) {
   return loadConfig(configFile).resolvedScanDirs;
 }
 
+export const GIT_PROVIDER_SPECS = Object.freeze([
+  { id: 'github', label: 'GitHub' },
+  { id: 'gitlab', label: 'GitLab' },
+  { id: 'bitbucket', label: 'Bitbucket' },
+  { id: 'codeberg', label: 'Codeberg' },
+  { id: 'forgejo', label: 'Forgejo' },
+  { id: 'gitea', label: 'Gitea' },
+  { id: 'sourcehut', label: 'SourceHut' },
+  { id: 'tangled', label: 'Tangled' },
+]);
+
+export const GIT_PROVIDERS = Object.freeze(GIT_PROVIDER_SPECS.map((spec) => spec.id));
+
+function normalizeRemoteWebUrl(host, cleanPath, protocol = 'https:') {
+  if (host.toLowerCase() === 'ssh.github.com') {
+    return `https://github.com/${cleanPath}`;
+  }
+  return `${protocol}//${host}/${cleanPath}`;
+}
+
 export function parseGitRemoteToWebUrl(remoteUrl) {
   if (!remoteUrl || typeof remoteUrl !== 'string') {
     return null;
@@ -27,15 +47,15 @@ export function parseGitRemoteToWebUrl(remoteUrl) {
     return null;
   }
 
-  // SCP-style SSH: git@github.com:owner/repo.git
-  const scpMatch = trimmed.match(/^[^@\s]+@([^:\s]+):([^:\s].*)$/);
+  // SCP-style SSH: git@github.com:owner/repo.git (must not have a URL scheme like ssh://)
+  const scpMatch = trimmed.match(/^[^@\s/:]+@([^:\s/]+):([^:\s].*)$/);
   if (scpMatch) {
     const [, host, rawPath] = scpMatch;
     const cleanPath = rawPath.replace(/\.git$/i, '').replace(/^\/+/, '');
     if (!cleanPath) {
       return null;
     }
-    return `https://${host}/${cleanPath}`;
+    return normalizeRemoteWebUrl(host, cleanPath);
   }
 
   let parsed;
@@ -50,7 +70,7 @@ export function parseGitRemoteToWebUrl(remoteUrl) {
     if (!cleanPath || !parsed.hostname) {
       return null;
     }
-    return `https://${parsed.hostname}/${cleanPath}`;
+    return normalizeRemoteWebUrl(parsed.hostname, cleanPath);
   }
 
   if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
@@ -61,9 +81,79 @@ export function parseGitRemoteToWebUrl(remoteUrl) {
   return null;
 }
 
+export function detectGitProvider(remoteOrWebUrl) {
+  if (!remoteOrWebUrl || typeof remoteOrWebUrl !== 'string') {
+    return null;
+  }
+
+  const webUrl = /^https?:\/\//i.test(remoteOrWebUrl.trim())
+    ? remoteOrWebUrl.trim()
+    : parseGitRemoteToWebUrl(remoteOrWebUrl);
+  if (!webUrl) {
+    return null;
+  }
+
+  let host;
+  try {
+    host = new URL(webUrl).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return null;
+  }
+
+  if (!host) {
+    return null;
+  }
+
+  const labels = host.split('.');
+  const firstLabel = labels.length >= 2 ? labels[0] : '';
+
+  if (host === 'github.com' || host.endsWith('.github.com') || firstLabel === 'github') {
+    return 'github';
+  }
+  if (host === 'gitlab.com' || host.endsWith('.gitlab.com') || firstLabel === 'gitlab') {
+    return 'gitlab';
+  }
+  if (host === 'bitbucket.org' || host.endsWith('.bitbucket.org') || firstLabel === 'bitbucket') {
+    return 'bitbucket';
+  }
+  if (host === 'codeberg.org' || host.endsWith('.codeberg.org')) {
+    return 'codeberg';
+  }
+  if (host === 'forgejo.org' || host.endsWith('.forgejo.org') || firstLabel === 'forgejo') {
+    return 'forgejo';
+  }
+  if (
+    host === 'gitea.com' ||
+    host.endsWith('.gitea.com') ||
+    host === 'gitea.io' ||
+    host.endsWith('.gitea.io') ||
+    firstLabel === 'gitea'
+  ) {
+    return 'gitea';
+  }
+  if (
+    host === 'sr.ht' ||
+    host.endsWith('.sr.ht') ||
+    host === 'sourcehut.org' ||
+    host.endsWith('.sourcehut.org')
+  ) {
+    return 'sourcehut';
+  }
+  if (
+    host === 'tangled.sh' ||
+    host.endsWith('.tangled.sh') ||
+    host === 'tangled.org' ||
+    host.endsWith('.tangled.org')
+  ) {
+    return 'tangled';
+  }
+
+  return null;
+}
+
 export async function getGitInfo(dirPath) {
   if (!dirPath) {
-    return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null };
+    return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null, provider: null };
   }
 
   try {
@@ -73,10 +163,10 @@ export async function getGitInfo(dirPath) {
       { encoding: 'utf8', timeout: 1500 },
     );
     if (inside.trim() !== 'true') {
-      return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null };
+      return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null, provider: null };
     }
   } catch {
-    return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null };
+    return { isGit: false, branch: null, remoteUrl: null, repoWebUrl: null, provider: null };
   }
 
   let branch = null;
@@ -104,11 +194,13 @@ export async function getGitInfo(dirPath) {
     remoteUrl = null;
   }
 
+  const repoWebUrl = parseGitRemoteToWebUrl(remoteUrl);
   return {
     isGit: true,
     branch,
     remoteUrl,
-    repoWebUrl: parseGitRemoteToWebUrl(remoteUrl),
+    repoWebUrl,
+    provider: detectGitProvider(repoWebUrl ?? remoteUrl),
   };
 }
 

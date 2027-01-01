@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { findProjectFavicon, parseGitRemoteToWebUrl, probeUpstream, scanProjects } from '../src/projects.js';
+import {
+  detectGitProvider,
+  findProjectFavicon,
+  getGitInfo,
+  parseGitRemoteToWebUrl,
+  probeUpstream,
+  scanProjects,
+} from '../src/projects.js';
 
 test('parseGitRemoteToWebUrl handles SSH, ssh://, and HTTPS remotes', () => {
   assert.equal(
@@ -11,8 +19,16 @@ test('parseGitRemoteToWebUrl handles SSH, ssh://, and HTTPS remotes', () => {
     'https://github.com/example/clipback-site',
   );
   assert.equal(
+    parseGitRemoteToWebUrl('ssh://git@ssh.github.com:443/example/repo.git'),
+    'https://github.com/example/repo',
+  );
+  assert.equal(
     parseGitRemoteToWebUrl('ssh://git@gitlab.com/team/repo.git'),
     'https://gitlab.com/team/repo',
+  );
+  assert.equal(
+    parseGitRemoteToWebUrl('ssh://git@gitlab.company.internal:2222/team/repo.git'),
+    'https://gitlab.company.internal/team/repo',
   );
   assert.equal(
     parseGitRemoteToWebUrl('https://github.com/example/example.org.git'),
@@ -20,6 +36,52 @@ test('parseGitRemoteToWebUrl handles SSH, ssh://, and HTTPS remotes', () => {
   );
   assert.equal(parseGitRemoteToWebUrl('/local/path/repo'), null);
   assert.equal(parseGitRemoteToWebUrl(''), null);
+});
+
+test('detectGitProvider identifies known providers and returns null for unknown hosts', () => {
+  assert.equal(detectGitProvider('git@github.com:Svenlaa/vhost.git'), 'github');
+  assert.equal(detectGitProvider('https://github.company.internal/team/app'), 'github');
+  assert.equal(detectGitProvider('ssh://git@gitlab.com/team/repo.git'), 'gitlab');
+  assert.equal(detectGitProvider('https://gitlab.gnome.org/GNOME/gtk'), 'gitlab');
+  assert.equal(detectGitProvider('git@bitbucket.org:team/repo.git'), 'bitbucket');
+  assert.equal(detectGitProvider('https://codeberg.org/user/project'), 'codeberg');
+  assert.equal(detectGitProvider('https://code.forgejo.org/forgejo/forgejo'), 'forgejo');
+  assert.equal(detectGitProvider('https://gitea.home.arpa:3000/user/notes'), 'gitea');
+  assert.equal(detectGitProvider('git@git.sr.ht:~user/repo'), 'sourcehut');
+  assert.equal(detectGitProvider('https://tangled.org/@user/repo'), 'tangled');
+  assert.equal(detectGitProvider('git@tangled.sh:did:plc:abc/repo'), 'tangled');
+
+  // Unrecognized / custom hosts fall back to null (generic Git icon)
+  assert.equal(detectGitProvider('https://git.example.com/team/repo'), null);
+  assert.equal(detectGitProvider('https://notgithub.com/user/repo'), null);
+  assert.equal(detectGitProvider('https://dev.azure.com/org/project/_git/repo'), null);
+  assert.equal(detectGitProvider('/local/path/repo'), null);
+  assert.equal(detectGitProvider(null), null);
+});
+
+test('getGitInfo reports provider for known remotes and null for custom hosts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vhost-git-info-'));
+  try {
+    const codebergRepo = join(root, 'codeberg-app');
+    const customRepo = join(root, 'custom-app');
+    await Promise.all([mkdir(codebergRepo), mkdir(customRepo)]);
+
+    execFileSync('git', ['init', '-b', 'main', codebergRepo], { stdio: 'ignore' });
+    execFileSync('git', ['-C', codebergRepo, 'remote', 'add', 'origin', 'git@codeberg.org:team/app.git']);
+    const cbInfo = await getGitInfo(codebergRepo);
+    assert.equal(cbInfo.isGit, true);
+    assert.equal(cbInfo.repoWebUrl, 'https://codeberg.org/team/app');
+    assert.equal(cbInfo.provider, 'codeberg');
+
+    execFileSync('git', ['init', '-b', 'main', customRepo], { stdio: 'ignore' });
+    execFileSync('git', ['-C', customRepo, 'remote', 'add', 'origin', 'https://git.example.com/team/app.git']);
+    const customInfo = await getGitInfo(customRepo);
+    assert.equal(customInfo.isGit, true);
+    assert.equal(customInfo.repoWebUrl, 'https://git.example.com/team/app');
+    assert.equal(customInfo.provider, null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('scanProjects detects drivers, skips hidden dirs, and matches linked sites', async () => {

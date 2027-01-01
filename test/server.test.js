@@ -55,10 +55,15 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
     assert.match(homeRes.headers.get('content-security-policy') ?? '', /default-src 'self'/);
     const html = await homeRes.text();
     assert.match(html, new RegExp(token));
-    for (const staticPath of ['/', '/app.css', '/app.js', '/favicon.svg']) {
+    for (const staticPath of ['/', '/app.css', '/app.js', '/favicon.svg', '/icons.svg']) {
       const headRes = await fetch(`${baseUrl}${staticPath}`, { method: 'HEAD' });
       assert.equal(headRes.status, 200, `HEAD ${staticPath} should return 200`);
     }
+
+    const iconsRes = await fetch(`${baseUrl}/icons.svg`);
+    assert.equal(iconsRes.status, 200);
+    assert.match(iconsRes.headers.get('content-type') ?? '', /^image\/svg\+xml/);
+    assert.doesNotMatch(iconsRes.headers.get('content-security-policy') ?? '', /\bsandbox\b/);
 
     // 2. Rejects missing CSRF token on POST
     const noTokenRes = await fetch(`${baseUrl}/api/sites`, {

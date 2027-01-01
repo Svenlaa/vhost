@@ -121,6 +121,15 @@ async function handleRequest(req, res, ctx) {
     return;
   }
 
+  if (isGetOrHead && pathname === '/icons.svg') {
+    const svg = await readFile(join(WEB_DIR, 'icons.svg'), 'utf8');
+    sendText(res, 200, method === 'HEAD' ? '' : svg, 'image/svg+xml; charset=utf-8', {
+      'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      'Cache-Control': 'no-cache',
+    });
+    return;
+  }
+
   if (isGetOrHead && pathname === '/api/favicon') {
     const targetPath = url.searchParams.get('path');
     const resolvedDir = await validateLaunchDirectory(targetPath, ctx.allowedRoot);

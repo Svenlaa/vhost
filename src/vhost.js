@@ -542,7 +542,7 @@ function removeManagedBlock(content, id) {
 }
 
 function managedBlockPattern(id) {
-  const escapedId = escapeRegex(id);
+  const escapedId = RegExp.escape(id);
   return new RegExp(`# ${ACTIVE_MARKER}:start ${escapedId}\\n[\\s\\S]*?\\n# ${ACTIVE_MARKER}:end ${escapedId}`);
 }
 
@@ -609,10 +609,6 @@ function cleanVhosts(content) {
     .trimEnd();
 
   return cleaned ? `${cleaned}\n` : '';
-}
-
-function escapeRegex(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function splitCommand(command) {

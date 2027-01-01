@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs as nodeParseArgs } from 'node:util';
 import { getSetupScriptPath } from './config.js';
 import { isProxyTarget } from './drivers.js';
 import { startDashboardServer } from './server.js';
@@ -384,45 +385,32 @@ function parseGlobalOptions(argv) {
 }
 
 function parseArgs(args, { booleanFlags = [], valueFlags = [] }) {
-  const allowedBoolean = new Set(booleanFlags);
-  const allowedValue = new Set(valueFlags);
-  const flags = {};
-  const values = {};
-  const positional = [];
-
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i];
-    if (arg.startsWith('--')) {
-      const eqIndex = arg.indexOf('=');
-      if (eqIndex !== -1) {
-        const name = arg.slice(2, eqIndex);
-        const value = arg.slice(eqIndex + 1);
-        if (!allowedValue.has(name)) {
-          throw usageError(`Unknown flag: --${name}`);
-        }
-        values[name] = value;
-        continue;
-      }
-
-      const name = arg.slice(2);
-      if (allowedBoolean.has(name)) {
-        flags[name] = true;
-        continue;
-      }
-      if (allowedValue.has(name)) {
-        if (i + 1 >= args.length) {
-          throw usageError(`Missing value for --${name}`);
-        }
-        values[name] = args[i + 1];
-        i += 1;
-        continue;
-      }
-      throw usageError(`Unknown flag: --${name}`);
-    }
-    positional.push(arg);
+  const options = {};
+  for (const name of booleanFlags) {
+    options[name] = { type: 'boolean' };
+  }
+  for (const name of valueFlags) {
+    options[name] = { type: 'string' };
   }
 
-  return { flags, values, positional };
+  try {
+    const parsed = nodeParseArgs({
+      args,
+      options,
+      allowPositionals: true,
+      strict: true,
+    });
+    return {
+      flags: parsed.values,
+      values: parsed.values,
+      positional: parsed.positionals,
+    };
+  } catch (error) {
+    if (error.code?.startsWith('ERR_PARSE_ARGS_')) {
+      throw usageError(error.message);
+    }
+    throw error;
+  }
 }
 
 function usageError(message) {

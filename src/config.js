@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,23 @@ const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 export const DEFAULT_CONFIG_FILE = join(homedir(), '.config', 'vhost', 'config.json');
 export const DEFAULT_SCAN_DIRS = ['~/dev', '~/Projects'];
+export const COMMON_WORKSPACE_DIRS = ['~/dev', '~/Projects', '~/Code', '~/code', '~/workspace', '~/src', '~/repos'];
 const LAUNCHER_KEYS = ['ide', 'agy', 'terminal', 'files'];
+
+export function detectDefaultScanDirs(homeDir = homedir()) {
+  const found = [];
+  for (const entry of COMMON_WORKSPACE_DIRS) {
+    const fullPath = entry.startsWith('~/') ? join(homeDir, entry.slice(2)) : entry;
+    try {
+      if (statSync(fullPath).isDirectory()) {
+        found.push(entry);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return found.length > 0 ? found : [...DEFAULT_SCAN_DIRS];
+}
 
 export function getRepoRoot() {
   return REPO_ROOT;
@@ -48,10 +64,10 @@ export function loadConfig(configFile = process.env.VHOST_CONFIG_FILE ?? DEFAULT
 
   let scanDirs = Array.isArray(stored.scanDirs)
     ? stored.scanDirs.map((dir) => String(dir ?? '').trim()).filter(Boolean)
-    : [...DEFAULT_SCAN_DIRS];
+    : detectDefaultScanDirs();
 
   if (scanDirs.length === 0) {
-    scanDirs = [...DEFAULT_SCAN_DIRS];
+    scanDirs = detectDefaultScanDirs();
   }
 
   const envScanDirs = process.env.VHOST_SCAN_DIRS;

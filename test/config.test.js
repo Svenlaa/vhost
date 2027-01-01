@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
   DEFAULT_SCAN_DIRS,
+  detectDefaultScanDirs,
   expandHome,
   getRepoRoot,
   getSetupScriptPath,
@@ -23,6 +24,19 @@ test('expandHome resolves ~ and ~/ paths', () => {
   assert.equal(expandHome(''), '');
 });
 
+test('detectDefaultScanDirs picks existing common folders and falls back cleanly', async () => {
+  const fakeHome = await mkdtemp(join(tmpdir(), 'vhost-home-'));
+  try {
+    assert.deepEqual(detectDefaultScanDirs(fakeHome), DEFAULT_SCAN_DIRS);
+
+    await mkdir(join(fakeHome, 'Code'));
+    await mkdir(join(fakeHome, 'workspace'));
+    assert.deepEqual(detectDefaultScanDirs(fakeHome), ['~/Code', '~/workspace']);
+  } finally {
+    await rm(fakeHome, { recursive: true, force: true });
+  }
+});
+
 test('loadConfig returns defaults when file does not exist and saveConfig round-trips', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'vhost-config-'));
   const configFile = join(dir, 'config.json');
@@ -31,7 +45,7 @@ test('loadConfig returns defaults when file does not exist and saveConfig round-
 
   try {
     const initial = loadConfig(configFile);
-    assert.deepEqual(initial.scanDirs, DEFAULT_SCAN_DIRS);
+    assert.deepEqual(initial.scanDirs, detectDefaultScanDirs());
     assert.equal(initial.launchers.ide, '');
 
     const saved = await saveConfig(

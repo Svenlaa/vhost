@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 
 const FRAMEWORK_SPECS = [
   {
@@ -256,24 +257,7 @@ async function readPackageJson(projectDir) {
 
 async function readEnvFile(filePath) {
   try {
-    const raw = await readFile(filePath, 'utf8');
-    const vars = {};
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) {
-        continue;
-      }
-      const match = trimmed.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
-      if (!match) {
-        continue;
-      }
-      let value = match[2].trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
-      }
-      vars[match[1]] = value;
-    }
-    return vars;
+    return parseEnv(await readFile(filePath, 'utf8'));
   } catch {
     return {};
   }

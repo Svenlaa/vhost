@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import dns from 'node:dns/promises';
 import { DEFAULT_TLD, getSetupScriptPath, loadConfig, normalizeTld } from './config.js';
 import { resolveTarget } from './drivers.js';
+import { SsrServiceManager, ssrUnitName } from './ssr.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +42,13 @@ export class Vhost {
     this.systemCaAnchor = options.systemCaAnchor;
     this.nssdbDir = options.nssdbDir ?? DEFAULT_NSSDB_DIR;
     this.adminUrl = options.adminUrl ?? DEFAULT_ADMIN_URL;
+    this.ssrManager = options.ssrManager ?? new SsrServiceManager({
+      runner: this.runner,
+      quietRunner: this.quietRunner,
+      systemdUserDir: options.systemdUserDir,
+      nodeBin: options.nodeBin,
+      portAllocator: options.portAllocator,
+    });
   }
 
   async buildSite({
@@ -50,9 +58,12 @@ export class Vhost {
     port,
     proxy,
     staticMode = false,
+    ssrMode = false,
     root,
     ssl = true,
     preserveHost = false,
+    existingSite = null,
+    existingSites = [],
   } = {}) {
     const cleanName = normalizeSiteName(siteName ?? basename(this.cwd), this.tld);
     const serverName = `${cleanName}.${this.tld}`;
@@ -68,11 +79,37 @@ export class Vhost {
       port,
       target,
       staticMode,
+      ssrMode,
       root,
     });
 
     if (resolved.mode === 'static') {
       await assertDirectory(resolved.documentRoot);
+    }
+
+    if (resolved.mode === 'ssr') {
+      const reusedPort = existingSite?.mode === 'ssr' ? portFromUrl(existingSite.upstream) : null;
+      const usedPorts = new Set(
+        existingSites
+          .filter((candidate) => candidate.mode === 'ssr' && candidate.serverName !== existingSite?.serverName)
+          .map((candidate) => portFromUrl(candidate.upstream))
+          .filter((value) => Number.isInteger(value)),
+      );
+      const ssrPort = reusedPort && !usedPorts.has(reusedPort)
+        ? reusedPort
+        : await this.ssrManager.allocatePort(usedPorts);
+      return {
+        siteName: cleanName,
+        serverName,
+        projectRoot: resolvedProjectDir,
+        driver: resolved.driver,
+        mode: 'ssr',
+        ssrEntry: resolved.ssrEntry,
+        ssrUnit: ssrUnitName(serverName),
+        upstream: `http://127.0.0.1:${ssrPort}`,
+        ssl: Boolean(ssl),
+        preserveHost: true,
+      };
     }
 
     return {
@@ -91,11 +128,35 @@ export class Vhost {
 
   async link(options = {}) {
     const { reload = true } = options;
-    const site = await this.buildSite(options);
-
     const previous = await this.readVhosts();
+    const existingSites = parseManagedSites(previous);
+    const targetName = `${normalizeSiteName(options.siteName ?? basename(this.cwd), this.tld)}.${this.tld}`;
+    const existingSite = existingSites.find((candidate) => candidate.serverName === targetName) ?? null;
+
+    const site = await this.buildSite({
+      ...options,
+      existingSite,
+      existingSites,
+    });
+
     const next = upsertManagedBlock(previous, site.serverName, renderVhostBlock(site));
     await this.writeAndApply(previous, next, { reload });
+
+    if (reload) {
+      if (site.mode === 'ssr') {
+        const ssrPort = portFromUrl(site.upstream);
+        await this.ssrManager.installAndStart({
+          serverName: site.serverName,
+          projectRoot: site.projectRoot,
+          ssrEntry: site.ssrEntry,
+          port: ssrPort,
+          unitName: site.ssrUnit,
+        });
+      }
+      if (existingSite?.mode === 'ssr' && existingSite.ssrUnit && (site.mode !== 'ssr' || site.ssrUnit !== existingSite.ssrUnit)) {
+        await this.ssrManager.remove(existingSite.ssrUnit);
+      }
+    }
 
     return site;
   }
@@ -121,6 +182,8 @@ export class Vhost {
       ...options,
       siteName: options.siteName ?? existing.serverName,
       projectDir: options.projectDir ?? existing.projectRoot ?? existing.documentRoot ?? this.cwd,
+      existingSite: existing,
+      existingSites: sites,
     });
 
     let next;
@@ -137,6 +200,23 @@ export class Vhost {
     }
 
     await this.writeAndApply(previous, next, { reload });
+
+    if (reload) {
+      if (updated.mode === 'ssr') {
+        const ssrPort = portFromUrl(updated.upstream);
+        await this.ssrManager.installAndStart({
+          serverName: updated.serverName,
+          projectRoot: updated.projectRoot,
+          ssrEntry: updated.ssrEntry,
+          port: ssrPort,
+          unitName: updated.ssrUnit,
+        });
+      }
+      if (existing.mode === 'ssr' && existing.ssrUnit && (updated.mode !== 'ssr' || existing.ssrUnit !== updated.ssrUnit)) {
+        await this.ssrManager.remove(existing.ssrUnit);
+      }
+    }
+
     return updated;
   }
 
@@ -158,7 +238,85 @@ export class Vhost {
     const next = cleanVhosts(removeManagedBlock(previous, site.serverName));
     await this.writeAndApply(previous, next, { reload });
 
+    if (reload && site.mode === 'ssr' && site.ssrUnit) {
+      await this.ssrManager.remove(site.ssrUnit);
+    }
+
     return site;
+  }
+
+  async controlSsrService(siteName, action) {
+    if (action !== 'start' && action !== 'stop' && action !== 'restart') {
+      const error = new Error(`Unsupported service action: ${action}`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const previous = await this.readVhosts();
+    const sites = parseManagedSites(previous);
+    const site = findSite(sites, {
+      siteName,
+      projectDir: this.cwd,
+      cwd: this.cwd,
+      tld: this.tld,
+    });
+
+    if (!site) {
+      const target = siteName ? `${normalizeSiteName(siteName, this.tld)}.${this.tld}` : this.cwd;
+      const error = new Error(`No linked vhost found for ${target}`);
+      error.statusCode = 404;
+      throw error;
+    }
+
+    if (site.mode !== 'ssr' || !site.ssrUnit) {
+      const error = new Error(`${site.serverName} is not a managed SSR site`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    await this.ssrManager[action](site.ssrUnit);
+    const serviceStatus = await this.ssrManager.status(site.ssrUnit);
+    return {
+      site: {
+        ...site,
+        url: `${site.ssl ? 'https' : 'http'}://${site.serverName}`,
+        target: site.upstream,
+      },
+      serviceStatus,
+    };
+  }
+
+  async getSiteServiceStatus(site) {
+    if (site?.mode !== 'ssr' || !site.ssrUnit) {
+      return null;
+    }
+    return this.ssrManager.status(site.ssrUnit);
+  }
+
+  async siteLogs(siteName, { lines = 50, follow = false } = {}) {
+    const previous = await this.readVhosts();
+    const sites = parseManagedSites(previous);
+    const site = findSite(sites, {
+      siteName,
+      projectDir: this.cwd,
+      cwd: this.cwd,
+      tld: this.tld,
+    });
+
+    if (!site) {
+      const target = siteName ? `${normalizeSiteName(siteName, this.tld)}.${this.tld}` : this.cwd;
+      const error = new Error(`No linked vhost found for ${target}`);
+      error.statusCode = 404;
+      throw error;
+    }
+
+    if (site.mode !== 'ssr' || !site.ssrUnit) {
+      const error = new Error(`${site.serverName} is not a managed SSR site`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    await this.ssrManager.logs(site.ssrUnit, { lines, follow });
   }
 
   async secure({ siteName, projectDir = this.cwd, reload = true } = {}) {
@@ -202,7 +360,7 @@ export class Vhost {
     return sites.map((site) => ({
       ...site,
       url: `${site.ssl ? 'https' : 'http'}://${site.serverName}`,
-      target: site.mode === 'proxy' ? site.upstream : site.documentRoot,
+      target: site.mode === 'static' ? site.documentRoot : site.upstream,
     }));
   }
 
@@ -243,6 +401,15 @@ export class Vhost {
     }
 
     await this.writeAndApply(previous, cleanVhosts(next), { reload });
+
+    if (reload) {
+      for (const site of staleSites) {
+        if (site.mode === 'ssr' && site.ssrUnit) {
+          await this.ssrManager.remove(site.ssrUnit);
+        }
+      }
+    }
+
     return staleSites;
   }
 
@@ -430,6 +597,7 @@ export function normalizeSiteName(siteName, tld = DEFAULT_TLD) {
 }
 
 export function renderVhostBlock(site) {
+  const isUpstreamMode = site.mode === 'proxy' || site.mode === 'ssr';
   const meta = {
     serverName: site.serverName,
     ...(site.projectRoot ? { projectRoot: site.projectRoot } : {}),
@@ -438,11 +606,12 @@ export function renderVhostBlock(site) {
     ...(site.mode === 'static'
       ? { documentRoot: site.documentRoot }
       : { upstream: site.upstream }),
+    ...(site.mode === 'ssr' ? { ssrEntry: site.ssrEntry, ssrUnit: site.ssrUnit } : {}),
     ssl: Boolean(site.ssl),
-    ...(site.mode === 'proxy' ? { preserveHost: Boolean(site.preserveHost) } : {}),
+    ...(isUpstreamMode ? { preserveHost: Boolean(site.preserveHost) } : {}),
   };
 
-  const directives = site.mode === 'proxy'
+  const directives = isUpstreamMode
     ? renderProxyDirectives(site)
     : renderStaticDirectives(site);
   const indented = directives.split('\n').map((line) => `    ${line}`).join('\n');
@@ -563,15 +732,18 @@ export function parseManagedSites(content) {
     if (metaMatch) {
       try {
         const meta = JSON.parse(metaMatch[1]);
+        const mode = meta.mode ?? (meta.upstream ? 'proxy' : 'static');
         sites.push({
           serverName: meta.serverName ?? serverName,
           projectRoot: meta.projectRoot,
           driver: meta.driver ?? 'unknown',
-          mode: meta.mode ?? (meta.upstream ? 'proxy' : 'static'),
+          mode,
           ...(meta.documentRoot ? { documentRoot: meta.documentRoot } : {}),
           ...(meta.upstream ? { upstream: meta.upstream } : {}),
+          ...(meta.ssrEntry ? { ssrEntry: meta.ssrEntry } : {}),
+          ...(meta.ssrUnit ? { ssrUnit: meta.ssrUnit } : {}),
           ssl: Boolean(meta.ssl),
-          ...(meta.mode === 'proxy' ? { preserveHost: Boolean(meta.preserveHost) } : {}),
+          ...(mode === 'proxy' || mode === 'ssr' ? { preserveHost: Boolean(meta.preserveHost) } : {}),
         });
         continue;
       } catch {
@@ -710,6 +882,19 @@ async function runCommand(command, args = []) {
 
 async function runCommandQuiet(command, args = []) {
   return execFileAsync(command, args, { encoding: 'utf8' });
+}
+
+function portFromUrl(urlString) {
+  if (!urlString) {
+    return null;
+  }
+  try {
+    const parsed = new URL(urlString);
+    const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
+    return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+  } catch {
+    return null;
+  }
 }
 
 export const internals = {

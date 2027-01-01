@@ -199,8 +199,59 @@ test('rejects combining explicit proxy and static options', async () => {
       resolveTarget(dir, { port: 3000, staticMode: true }),
       /Cannot combine proxy options/,
     );
+    await assert.rejects(
+      resolveTarget(dir, { port: 3000, ssrMode: true }),
+      /Cannot combine proxy options/,
+    );
+    await assert.rejects(
+      resolveTarget(dir, { staticMode: true, ssrMode: true }),
+      /Cannot combine --ssr/,
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('auto-detects built Nuxt SSR and static generate outputs, and validates explicit --ssr', async () => {
+  const ssrDir = await makeTempDir();
+  const staticDir = await makeTempDir();
+  const unbuiltDir = await makeTempDir();
+  try {
+    await writeFile(join(ssrDir, 'nuxt.config.ts'), 'export default {};');
+    await mkdir(join(ssrDir, '.output', 'server'), { recursive: true });
+    await writeFile(join(ssrDir, '.output', 'server', 'index.mjs'), 'export {};');
+
+    assert.deepEqual(await resolveTarget(ssrDir), {
+      driver: 'nuxt-ssr',
+      mode: 'ssr',
+      ssrEntry: join(ssrDir, '.output', 'server', 'index.mjs'),
+    });
+
+    assert.deepEqual(await resolveTarget(ssrDir, { ssrMode: true }), {
+      driver: 'nuxt-ssr',
+      mode: 'ssr',
+      ssrEntry: join(ssrDir, '.output', 'server', 'index.mjs'),
+    });
+
+    await writeFile(join(staticDir, 'nuxt.config.ts'), 'export default {};');
+    await mkdir(join(staticDir, '.output', 'public'), { recursive: true });
+    await writeFile(join(staticDir, '.output', 'public', 'index.html'), '<h1>generated</h1>');
+
+    assert.deepEqual(await resolveTarget(staticDir), {
+      driver: 'nuxt-static',
+      mode: 'static',
+      documentRoot: join(staticDir, '.output', 'public'),
+    });
+
+    await writeFile(join(unbuiltDir, 'nuxt.config.ts'), 'export default {};');
+    await assert.rejects(
+      resolveTarget(unbuiltDir, { ssrMode: true }),
+      /Built SSR server not found/,
+    );
+  } finally {
+    await rm(ssrDir, { recursive: true, force: true });
+    await rm(staticDir, { recursive: true, force: true });
+    await rm(unbuiltDir, { recursive: true, force: true });
   }
 });
 

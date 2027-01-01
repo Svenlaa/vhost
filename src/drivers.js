@@ -10,6 +10,9 @@ const FRAMEWORK_SPECS = [
     envKeys: ['NUXT_PORT', 'PORT'],
     defaultPort: 3000,
     staticCandidates: ['.output/public', 'dist'],
+    preferStaticBuild: true,
+    preferSsrBuild: true,
+    ssrEntry: '.output/server/index.mjs',
   },
   {
     name: 'next',
@@ -37,6 +40,7 @@ const FRAMEWORK_SPECS = [
     envKeys: ['PORT'],
     defaultPort: 5173,
     staticCandidates: ['build'],
+    ssrEntry: 'build/index.js',
   },
   {
     name: 'vite',
@@ -89,18 +93,26 @@ export function normalizeProxyTarget(value) {
 }
 
 export async function resolveTarget(projectDir, options = {}) {
-  const { proxy, port, target, staticMode = false, root } = options;
+  const { proxy, port, target, staticMode = false, ssrMode = false, root } = options;
 
   const explicitProxy = proxy ?? (port !== undefined ? String(port) : undefined) ?? (isProxyTarget(target) ? target : undefined);
   if (explicitProxy !== undefined) {
-    if (staticMode || root) {
-      throw new Error('Cannot combine proxy options (--proxy/--port) with static options (--static/--root).');
+    if (staticMode || root || ssrMode) {
+      const error = new Error('Cannot combine proxy options (--proxy/--port) with static (--static/--root) or SSR (--ssr) options.');
+      error.statusCode = 400;
+      throw error;
     }
     return {
       driver: 'proxy',
       mode: 'proxy',
       upstream: normalizeProxyTarget(explicitProxy),
     };
+  }
+
+  if (ssrMode && (staticMode || root)) {
+    const error = new Error('Cannot combine --ssr with static options (--static/--root).');
+    error.statusCode = 400;
+    throw error;
   }
 
   if (root) {
@@ -113,6 +125,26 @@ export async function resolveTarget(projectDir, options = {}) {
 
   const pkg = await readPackageJson(projectDir);
   const framework = await detectFramework(projectDir, pkg);
+
+  if (ssrMode) {
+    const candidates = framework?.ssrEntry
+      ? [framework.ssrEntry]
+      : ['.output/server/index.mjs', 'dist/server/entry.mjs', 'build/index.js'];
+    for (const candidate of candidates) {
+      const fullPath = join(projectDir, candidate);
+      if (await exists(fullPath)) {
+        return {
+          driver: framework ? `${framework.name}-ssr` : 'ssr',
+          mode: 'ssr',
+          ssrEntry: fullPath,
+        };
+      }
+    }
+    const expected = candidates[0];
+    const error = new Error(`Built SSR server not found (${expected}). Build the project first (e.g. "pnpm build" or "nuxt build").`);
+    error.statusCode = 400;
+    throw error;
+  }
 
   if (staticMode) {
     if (framework) {
@@ -135,6 +167,17 @@ export async function resolveTarget(projectDir, options = {}) {
   }
 
   if (framework) {
+    if (framework.preferSsrBuild && framework.ssrEntry) {
+      const ssrPath = join(projectDir, framework.ssrEntry);
+      if (await exists(ssrPath)) {
+        return {
+          driver: `${framework.name}-ssr`,
+          mode: 'ssr',
+          ssrEntry: ssrPath,
+        };
+      }
+    }
+
     if (framework.preferStaticBuild) {
       const hasSsrEntry = framework.ssrEntry && await exists(join(projectDir, framework.ssrEntry));
       if (!hasSsrEntry) {

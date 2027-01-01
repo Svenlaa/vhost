@@ -14,12 +14,15 @@ const SELF_ROOT = resolve(dirname(dirname(fileURLToPath(import.meta.url))));
 const PRETTY_DRIVERS = {
   nuxt: 'Nuxt',
   'nuxt-static': 'Nuxt',
+  'nuxt-ssr': 'Nuxt SSR',
   next: 'Next.js',
   'next-static': 'Next.js',
   astro: 'Astro',
   'astro-static': 'Astro',
+  'astro-ssr': 'Astro SSR',
   sveltekit: 'SvelteKit',
   'sveltekit-static': 'SvelteKit',
+  'sveltekit-ssr': 'SvelteKit SSR',
   vite: 'Vite',
   'vite-static': 'Vite',
   proxy: 'Proxy',
@@ -195,7 +198,7 @@ export async function classifyProject(projectPath, detected, selfRoot = SELF_ROO
     };
   }
 
-  if (WEB_FRAMEWORK_DRIVERS.has(detected.driver.replace(/-static$/, ''))) {
+  if (WEB_FRAMEWORK_DRIVERS.has(detected.driver.replace(/-(?:static|ssr)$/, ''))) {
     return {
       kind: 'web',
       kindLabel: prettyDriver(detected.driver),
@@ -366,6 +369,7 @@ export async function scanProjects({
         faviconUrl,
         ...(detected.upstream ? { upstream: detected.upstream } : {}),
         ...(detected.documentRoot ? { documentRoot: detected.documentRoot } : {}),
+        ...(detected.ssrEntry ? { ssrEntry: detected.ssrEntry } : {}),
         ...(live ? { live } : {}),
         git,
         linkedServerNames: matchingSites.map((site) => site.serverName),

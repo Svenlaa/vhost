@@ -250,6 +250,77 @@ test('writeAndApply rolls back vhosts.caddy if reload/validation fails', async (
   }
 });
 
+test('SSR lifecycle allocates/reuses ports, preserves Host header, controls service, and cleans up on rename/unlink', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vhost-ssr-life-'));
+  const projectDir = join(root, 'nuxt-app');
+  const vhostsFile = join(root, 'vhosts.caddy');
+  await mkdir(join(projectDir, '.output', 'server'), { recursive: true });
+  await writeFile(join(projectDir, 'nuxt.config.ts'), 'export default {};');
+  await writeFile(join(projectDir, '.output', 'server', 'index.mjs'), 'export {};');
+
+  const ssrEvents = [];
+  let nextPort = 4100;
+  let svcStatus = 'active';
+  const ssrManager = {
+    allocatePort: async (used) => {
+      while (used.has(nextPort)) {
+        nextPort += 1;
+      }
+      return nextPort;
+    },
+    installAndStart: async (opts) => { ssrEvents.push(['install', opts]); },
+    start: async (unit) => { svcStatus = 'active'; ssrEvents.push(['start', unit]); },
+    stop: async (unit) => { svcStatus = 'inactive'; ssrEvents.push(['stop', unit]); },
+    restart: async (unit) => { svcStatus = 'active'; ssrEvents.push(['restart', unit]); },
+    status: async () => svcStatus,
+    remove: async (unit) => { ssrEvents.push(['remove', unit]); },
+    logs: async (unit, opts) => { ssrEvents.push(['logs', unit, opts]); },
+  };
+
+  const vhost = new Vhost({
+    cwd: projectDir,
+    vhostsFile,
+    reloadCommand: 'caddy reload',
+    runner: async () => {},
+    ssrManager,
+  });
+
+  try {
+    const linked = await vhost.link({ siteName: 'my-nuxt', projectDir });
+    assert.equal(linked.driver, 'nuxt-ssr');
+    assert.equal(linked.mode, 'ssr');
+    assert.equal(linked.upstream, 'http://127.0.0.1:4100');
+    assert.equal(linked.preserveHost, true);
+    assert.equal(linked.ssrUnit, 'vhost-ssr-my-nuxt-test.service');
+
+    const caddyText = await readFile(vhostsFile, 'utf8');
+    assert.doesNotMatch(caddyText, /header_up Host/);
+    assert.match(caddyText, /reverse_proxy http:\/\/127\.0\.0\.1:4100/);
+
+    // Control service
+    const stopped = await vhost.controlSsrService('my-nuxt', 'stop');
+    assert.equal(stopped.serviceStatus, 'inactive');
+    const started = await vhost.controlSsrService('my-nuxt', 'start');
+    assert.equal(started.serviceStatus, 'active');
+
+    // Rename reuses port and removes old unit
+    const renamed = await vhost.update('my-nuxt.test', { siteName: 'nuxt-v2', projectDir, ssrMode: true });
+    assert.equal(renamed.upstream, 'http://127.0.0.1:4100');
+    assert.equal(renamed.ssrUnit, 'vhost-ssr-nuxt-v2-test.service');
+    assert.ok(ssrEvents.some(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-my-nuxt-test.service'));
+
+    // Removing .output does NOT prune SSR site while projectRoot still exists
+    await rm(join(projectDir, '.output'), { recursive: true, force: true });
+    assert.deepEqual(await vhost.pruneStaleSites(), []);
+
+    // Unlink removes SSR unit
+    await vhost.unlink({ siteName: 'nuxt-v2.test' });
+    assert.ok(ssrEvents.some(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-nuxt-v2-test.service'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function createFixture() {
   const root = await mkdtemp(join(tmpdir(), 'vhost-test-'));
   const projectDir = join(root, 'project');

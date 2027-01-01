@@ -1,0 +1,16 @@
+{
+  "name": "vhost",
+  "version": "0.1.0",
+  "description": "Manage local .test Caddy virtual hosts, HTTPS, and framework/dev-server proxies.",
+  "type": "module",
+  "bin": {
+    "vhost": "./bin/vhost"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

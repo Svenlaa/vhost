@@ -1,6 +1,6 @@
 # vhost — Agent Guidelines
 
-- Prefer Node ≥ 24 built-ins over adding npm dependencies where practical (`git clone` → `./scripts/setup.sh` works without `npm install`).
+- Prefer Node ≥ 26 built-ins over adding npm dependencies where practical (`git clone` → `./scripts/setup.sh` works without `npm install`).
 - Run `scripts/setup.sh` with `pkexec` in desktop sessions (`sudo` when headless); never silently add third-party package repos (COPR, PPAs, external apt/dnf/zypper repos) without explicit user consent.
 - Keep commits atomic per feature; never commit or push exploratory or unrequested work.
 - After editing `src/` or `web/`, run `npm test`, restart `vhost-dashboard.service` (`systemctl --user restart vhost-dashboard.service`), and verify `vhost doctor`.

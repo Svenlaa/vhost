@@ -1,6 +1,6 @@
 # vhost
 
-Local `.test` wildcard domains with automatic HTTPS and a clean web dashboard (`https://vhost.test`) for Linux. Powered by **Caddy** and **Node.js ≥ 24**.
+Local `.test` wildcard domains with automatic HTTPS and a clean web dashboard (`https://vhost.test`) for Linux. Powered by **Caddy** and **Node.js ≥ 26**.
 
 Works with static sites, Astro (`dist/` production builds with clean URLs), Nuxt, Next.js, SvelteKit, Vite, and any local port or URL.
 

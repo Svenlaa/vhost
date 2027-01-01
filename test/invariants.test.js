@@ -10,7 +10,9 @@ const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 test('scripts/setup.sh passes bash -n, uses global-scope DNS IP, and never silently adds third-party repos', async () => {
   const scriptPath = join(REPO_ROOT, 'scripts', 'setup.sh');
+  const macScriptPath = join(REPO_ROOT, 'scripts', 'setup-macos.sh');
   execFileSync('bash', ['-n', scriptPath]);
+  execFileSync('bash', ['-n', macScriptPath]);
   const content = await readFile(scriptPath, 'utf8');
   const codeOnly = content
     .split('\n')

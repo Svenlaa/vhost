@@ -1,26 +1,38 @@
 # vhost
 
-Local `.test` wildcard domains with automatic HTTPS and a clean web dashboard (`https://vhost.test`) for Linux. Powered by **Caddy** and **Node.js ≥ 26**.
+Local `.test` wildcard domains with automatic HTTPS and a clean web dashboard (`https://vhost.test`) for Linux and macOS. Powered by **Caddy** and **Node.js ≥ 26**.
 
 Works with static sites, Astro (`dist/` production builds with clean URLs), Nuxt, Next.js, SvelteKit, Vite, and any local port or URL.
 
 ## Quick Start
 
+### Linux
+
 ```sh
 git clone https://github.com/Svenlaa/vhost.git
 cd vhost
-sudo ./scripts/setup.sh
+pkexec ./scripts/setup.sh
+```
+
+### macOS (Homebrew)
+
+```sh
+git clone https://github.com/Svenlaa/vhost.git
+cd vhost
+./scripts/setup.sh
 ```
 
 `setup.sh` auto-detects your workspace directories (e.g. `~/dev`, `~/Projects`, `~/Code`) and suggests `.test` — just **press Enter** to accept, or type your own. For scripts or AI agents, pass `--non-interactive`:
 
 ```sh
+# Linux:
 pkexec ./scripts/setup.sh --non-interactive
-# or customize:
-sudo ./scripts/setup.sh --non-interactive --scan-dirs "~/Code,~/work" --tld internal
+# macOS (run as your normal user; sudo is prompted only for /etc/resolver, dnsmasq, and System Keychain):
+./scripts/setup.sh --non-interactive --scan-dirs "~/Code,~/work" --tld internal
 ```
 
-It detects your distro and version (**Fedora / RHEL**, **Ubuntu / Debian**, **Arch**, **openSUSE**), installs `caddy`, `dnsmasq`, and `nss-tools` from official default repositories only, configures wildcard DNS and trusted local HTTPS, symlinks `vhost` into `~/.local/bin`, and enables the user services so everything comes back on reboot.
+- **Linux**: detects your distro and version (**Fedora / RHEL**, **Ubuntu / Debian**, **Arch**, **openSUSE**), installs `caddy`, `dnsmasq`, and `nss-tools` from official default repositories only, configures wildcard DNS and trusted local HTTPS, symlinks `vhost` into `~/.local/bin`, and enables `systemd --user` services so everything comes back on reboot.
+- **macOS**: installs `caddy` and `dnsmasq` via Homebrew, configures `/etc/resolver/<tld>`, trusts Caddy's local root CA in `/Library/Keychains/System.keychain`, symlinks `vhost` into `~/.local/bin`, and installs `launchd` LaunchAgents (`~/Library/LaunchAgents/dev.vhost.*.plist`) with logs in `~/Library/Logs/vhost/`.
 
 Verify with:
 
@@ -69,7 +81,7 @@ Edit `~/.config/vhost/config.json` or open **Settings…** from the `⋯` menu i
 }
 ```
 
-Leave launcher fields blank to auto-detect (`code`, `cursor`, `zed`, `codium`, `subl`, `agy-ide`; `ghostty`, `ptyxis`, `kitty`, `alacritty`, `gnome-terminal`, `konsole`, `xfce4-terminal`; `xdg-open`, `nautilus`, `dolphin`, `thunar`, `nemo`).
+Leave launcher fields blank to auto-detect (Linux: `code`, `cursor`, `zed`, `codium`, `subl`, `agy-ide`; `ghostty`, `ptyxis`, `kitty`, `alacritty`, `gnome-terminal`, `konsole`, `xfce4-terminal`; `xdg-open`, `nautilus`, `dolphin`, `thunar`, `nemo`. macOS: CLI editors or `/Applications/*.app`, `Ghostty.app`/`iTerm.app`/`Warp.app`/`Terminal.app`, `open`).
 
 ## CLI Usage
 
@@ -103,7 +115,7 @@ vhost dashboard --open           # Open https://vhost.test in your browser
 
 ### Auto-detected drivers
 
-- **Nuxt**: runs `.output/server/index.mjs` as a managed `systemd --user` service (`nuxt build`), serves `.output/public` statically (`nuxt generate`), or proxies `localhost:3000`.
+- **Nuxt**: runs `.output/server/index.mjs` as a managed `systemd --user` (Linux) or `launchd` (macOS) service (`nuxt build`), serves `.output/public` statically (`nuxt generate`), or proxies `localhost:3000`.
 - **Next.js**: runs `.next/standalone/server.js` or `next start` (`.next/BUILD_ID`) as a managed service, serves `out/` statically (`output: 'export'`), or proxies `localhost:3000`.
 - **Astro**: runs `dist/server/entry.mjs` as a managed service (SSR), serves `dist/` statically with clean URLs and `404.html`, or proxies `localhost:4321`.
 - **SvelteKit**: runs `build/index.js` as a managed service (`adapter-node`, with `ORIGIN` set automatically), serves `build/` statically, or proxies `localhost:5173`.

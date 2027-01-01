@@ -16,6 +16,13 @@ import { DEFAULT_TLD, loadConfig, normalizeTld } from './config.js';
 import { runDoctorChecks } from './doctor.js';
 import { resolveTarget } from './drivers.js';
 import { exists, isDirectory, isInsideDirectory } from './fs-utils.js';
+import {
+  LAUNCHD_LABELS,
+  getDefaultCaCertFile,
+  getDefaultRestartCommand,
+  getLaunchdDomain,
+  isMacOS,
+} from './platform.js';
 import { SsrServiceManager, ssrUnitName } from './ssr.js';
 
 const execFileAsync = promisify(execFile);
@@ -23,30 +30,37 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_CONFIG_DIR = join(homedir(), '.config', 'vhost');
 const DEFAULT_VHOSTS_FILE = join(DEFAULT_CONFIG_DIR, 'vhosts.caddy');
 const DEFAULT_CADDYFILE = join(DEFAULT_CONFIG_DIR, 'Caddyfile');
-const DEFAULT_RESTART_CMD = 'systemctl --user restart vhost-caddy.service';
-const DEFAULT_CA_CERT_FILE = join(homedir(), '.local', 'share', 'caddy', 'pki', 'authorities', 'local', 'root.crt');
 const DEFAULT_NSSDB_DIR = join(homedir(), '.pki', 'nssdb');
 const DEFAULT_ADMIN_URL = 'http://localhost:2019/config/';
 
 export class Vhost {
   constructor(options = {}) {
+    this.platform = options.platform ?? process.platform;
+    this.uid = options.uid;
     this.cwd = options.cwd ?? process.cwd();
     this.configFile = options.configFile;
     this.tld = normalizeTld(options.tld ?? process.env.VHOST_TLD ?? loadConfig(options.configFile).tld ?? DEFAULT_TLD);
     this.vhostsFile = options.vhostsFile ?? process.env.VHOST_VHOSTS_FILE ?? DEFAULT_VHOSTS_FILE;
     this.caddyfile = options.caddyfile ?? process.env.VHOST_CADDYFILE ?? DEFAULT_CADDYFILE;
     this.reloadCommand = options.reloadCommand ?? process.env.VHOST_RELOAD_CMD;
-    this.restartCommand = options.restartCommand ?? process.env.VHOST_RESTART_CMD ?? DEFAULT_RESTART_CMD;
+    this.restartCommand = options.restartCommand
+      ?? process.env.VHOST_RESTART_CMD
+      ?? getDefaultRestartCommand({ platform: this.platform, uid: this.uid });
     this.runner = options.runner ?? ((cmd, args = []) => execFileAsync(cmd, args, { stdio: 'inherit' }));
     this.quietRunner = options.quietRunner ?? ((cmd, args = []) => execFileAsync(cmd, args, { encoding: 'utf8' }));
-    this.caCertFile = options.caCertFile ?? DEFAULT_CA_CERT_FILE;
+    this.caCertFile = options.caCertFile ?? getDefaultCaCertFile({ platform: this.platform });
     this.systemCaAnchor = options.systemCaAnchor;
     this.nssdbDir = options.nssdbDir ?? DEFAULT_NSSDB_DIR;
+    this.resolverDir = options.resolverDir;
     this.adminUrl = options.adminUrl ?? DEFAULT_ADMIN_URL;
     this.ssrManager = options.ssrManager ?? new SsrServiceManager({
+      platform: this.platform,
+      uid: this.uid,
       runner: this.runner,
       quietRunner: this.quietRunner,
       systemdUserDir: options.systemdUserDir,
+      launchAgentsDir: options.launchAgentsDir,
+      logsDir: options.logsDir,
       nodeBin: options.nodeBin,
       portAllocator: options.portAllocator,
     });
@@ -107,7 +121,7 @@ export class Vhost {
         mode: 'ssr',
         ssrEntry: resolved.ssrEntry,
         ...(resolved.ssrArgs?.length ? { ssrArgs: resolved.ssrArgs } : {}),
-        ssrUnit: ssrUnitName(serverName),
+        ssrUnit: ssrUnitName(serverName, this.platform),
         upstream: `http://127.0.0.1:${ssrPort}`,
         ssl: Boolean(ssl),
         preserveHost: true,
@@ -414,6 +428,11 @@ export class Vhost {
       }
     }
 
+    if (isMacOS(this.platform)) {
+      await this.runner('launchctl', ['kickstart', '-k', `${getLaunchdDomain(this.uid)}/${LAUNCHD_LABELS.caddy}`]);
+      return;
+    }
+
     await this.runner('systemctl', ['--user', 'reload-or-restart', 'vhost-caddy.service']);
   }
 
@@ -423,6 +442,9 @@ export class Vhost {
 
   async doctor() {
     return runDoctorChecks({
+      platform: this.platform,
+      launchdDomain: getLaunchdDomain(this.uid),
+      resolverDir: this.resolverDir,
       tld: this.tld,
       quietRunner: this.quietRunner,
       caCertFile: this.caCertFile,

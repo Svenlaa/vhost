@@ -2,13 +2,14 @@ import { spawn } from 'node:child_process';
 import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { expandHome, loadConfig } from './config.js';
 import { isInsideDirectory } from './fs-utils.js';
+import { isMacOS } from './platform.js';
 
 const ALLOWED_ACTIONS = new Set(['ide', 'agy', 'terminal', 'files']);
 
-const BINARY_CANDIDATES = {
+const LINUX_BINARY_CANDIDATES = {
   ide: [
     join(homedir(), '.local', 'bin', 'agy-ide'),
     'agy-ide',
@@ -42,6 +43,51 @@ const BINARY_CANDIDATES = {
   ],
 };
 
+const MACOS_BINARY_CANDIDATES = {
+  ide: [
+    join(homedir(), '.local', 'bin', 'agy-ide'),
+    'agy-ide',
+    'code',
+    'cursor',
+    'zed',
+    'codium',
+    'subl',
+    '/Applications/Visual Studio Code.app',
+    '/Applications/Cursor.app',
+    '/Applications/Zed.app',
+    '/Applications/Sublime Text.app',
+  ],
+  agy: [
+    '/Applications/Antigravity.app',
+    join(homedir(), 'Applications', 'Antigravity.app'),
+    'antigravity-app',
+  ],
+  terminal: [
+    '/Applications/Ghostty.app',
+    'ghostty',
+    '/Applications/iTerm.app',
+    '/Applications/Warp.app',
+    '/Applications/WezTerm.app',
+    'kitty',
+    'alacritty',
+    '/System/Applications/Utilities/Terminal.app',
+  ],
+  files: [
+    '/usr/bin/open',
+    'open',
+  ],
+};
+
+const BINARY_CANDIDATES = isMacOS() ? MACOS_BINARY_CANDIDATES : LINUX_BINARY_CANDIDATES;
+
+function getCandidatesForPlatform(platform = process.platform) {
+  return isMacOS(platform) ? MACOS_BINARY_CANDIDATES : LINUX_BINARY_CANDIDATES;
+}
+
+function isMacAppBundle(binPath) {
+  return Boolean(binPath && binPath.toLowerCase().endsWith('.app'));
+}
+
 function terminalArgsFor(binPath, dirPath) {
   const name = basename(binPath).toLowerCase();
   if (name === 'ptyxis') {
@@ -56,12 +102,24 @@ function terminalArgsFor(binPath, dirPath) {
   return [`--working-directory=${dirPath}`];
 }
 
-async function findExecutable(candidates) {
+async function findExecutable(candidates, platform = process.platform) {
   for (const rawCandidate of candidates) {
     if (!rawCandidate) {
       continue;
     }
     const candidate = rawCandidate.startsWith('~') ? expandHome(rawCandidate) : rawCandidate;
+
+    if (isMacOS(platform) && isMacAppBundle(candidate)) {
+      try {
+        const info = await stat(candidate);
+        if (info.isDirectory()) {
+          return candidate;
+        }
+      } catch {
+        continue;
+      }
+      continue;
+    }
 
     if (candidate.includes('/')) {
       try {
@@ -73,7 +131,7 @@ async function findExecutable(candidates) {
     }
 
     const pathEnv = process.env.PATH ?? '';
-    for (const dir of pathEnv.split(':')) {
+    for (const dir of pathEnv.split(delimiter)) {
       if (!dir) {
         continue;
       }
@@ -90,18 +148,20 @@ async function findExecutable(candidates) {
 }
 
 export async function resolveLauncherCommands(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const defaults = getCandidatesForPlatform(platform);
   const configLaunchers = options.configLaunchers ?? loadConfig(options.configFile).launchers;
 
   const listFor = (key) => {
     const override = configLaunchers?.[key];
-    return override ? [override] : BINARY_CANDIDATES[key];
+    return override ? [override] : defaults[key];
   };
 
   const [ide, agy, terminal, files] = await Promise.all([
-    findExecutable(listFor('ide')),
-    findExecutable(listFor('agy')),
-    findExecutable(listFor('terminal')),
-    findExecutable(listFor('files')),
+    findExecutable(listFor('ide'), platform),
+    findExecutable(listFor('agy'), platform),
+    findExecutable(listFor('terminal'), platform),
+    findExecutable(listFor('files'), platform),
   ]);
 
   return { ide, agy, terminal, files };
@@ -118,11 +178,13 @@ export async function detectAvailableLaunchers(options = {}) {
 }
 
 export async function describeLaunchers(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const defaults = getCandidatesForPlatform(platform);
   const [ide, agy, terminal, files] = await Promise.all([
-    findExecutable(BINARY_CANDIDATES.ide),
-    findExecutable(BINARY_CANDIDATES.agy),
-    findExecutable(BINARY_CANDIDATES.terminal),
-    findExecutable(BINARY_CANDIDATES.files),
+    findExecutable(defaults.ide, platform),
+    findExecutable(defaults.agy, platform),
+    findExecutable(defaults.terminal, platform),
+    findExecutable(defaults.files, platform),
   ]);
 
   return {
@@ -176,6 +238,7 @@ export async function launchAction(action, targetPath, options = {}) {
     throw error;
   }
 
+  const platform = options.platform ?? process.platform;
   const dirPath = await validateLaunchDirectory(targetPath, options.allowedRoot ?? homedir());
   const commands = options.commands ?? await resolveLauncherCommands(options);
 
@@ -209,8 +272,15 @@ export async function launchAction(action, targetPath, options = {}) {
     throw error;
   }
 
+  let spawnBin = bin;
+  let spawnArgs = args;
+  if (isMacOS(platform) && isMacAppBundle(bin)) {
+    spawnBin = '/usr/bin/open';
+    spawnArgs = ['-a', bin, dirPath];
+  }
+
   const spawner = options.spawner ?? spawn;
-  const child = spawner(bin, args, {
+  const child = spawner(spawnBin, spawnArgs, {
     detached: true,
     stdio: 'ignore',
     shell: false,

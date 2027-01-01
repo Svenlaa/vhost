@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { getSetupScriptPath } from './config.js';
 import { isProxyTarget } from './drivers.js';
+import { getBrowserOpenCommand, getSetupCommand, isMacOS } from './platform.js';
 import { startDashboardServer } from './server.js';
 import { Vhost } from './vhost.js';
 
@@ -316,8 +317,8 @@ async function doctor(vhost, args, globalOptions) {
   }
 
   if (!allOk) {
-    const scriptPath = getSetupScriptPath();
-    console.log(`\nRun to finish system setup:\n  pkexec ${scriptPath}`);
+    const setupCmd = getSetupCommand({ platform: vhost.platform, scriptPath: getSetupScriptPath() });
+    console.log(`\nRun to finish system setup:\n  ${setupCmd}`);
     process.exitCode = 1;
   }
 }
@@ -342,7 +343,7 @@ async function dashboard(vhost, args) {
       .filter((check) => check.name === 'dns-resolution' || check.name === 'caddy-service')
       .every((check) => check.ok);
     const targetUrl = caddyAndDnsOk ? `https://vhost.${vhost.tld ?? 'test'}` : `http://127.0.0.1:${port}`;
-    const child = spawn('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' });
+    const child = spawn(getBrowserOpenCommand(vhost.platform), [targetUrl], { detached: true, stdio: 'ignore' });
     child.unref();
     console.log(`Opening ${targetUrl}`);
     return;
@@ -360,11 +361,19 @@ async function dashboard(vhost, args) {
 
 async function setup(args) {
   const scriptPath = getSetupScriptPath();
-  if (args.includes('--help') || args.includes('-h')) {
+  if (args.includes('--help') || args.includes('-h') || isMacOS()) {
     await new Promise((resolvePromise, rejectPromise) => {
       const child = spawn(scriptPath, args, { stdio: 'inherit' });
       child.on('error', rejectPromise);
-      child.on('close', (code) => (code === 0 ? resolvePromise() : rejectPromise(new Error(`Help failed (${code})`))));
+      child.on('close', (code) => {
+        if (code === 0) {
+          resolvePromise();
+        } else {
+          const error = new Error(`Setup failed with exit code ${code}`);
+          error.exitCode = code ?? 1;
+          rejectPromise(error);
+        }
+      });
     });
     return;
   }

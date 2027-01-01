@@ -7,12 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG_FILE, getSetupScriptPath, loadConfig, saveConfig } from './config.js';
 import { prettyDriver } from './drivers.js';
 import { describeLaunchers, detectAvailableLaunchers, launchAction, validateLaunchDirectory } from './launchers.js';
+import { getSetupCommand } from './platform.js';
 import { buildFaviconUrl, findProjectFavicon, getGitInfo, probeUpstream, scanProjects } from './projects.js';
 import { Vhost } from './vhost.js';
 
 const DEFAULT_PORT = 2026;
 const DEFAULT_HOST = '127.0.0.1';
-const SETUP_COMMAND = `pkexec ${getSetupScriptPath()}`;
+const SETUP_COMMAND = getSetupCommand({ scriptPath: getSetupScriptPath() });
 const WEB_DIR = join(dirname(dirname(fileURLToPath(import.meta.url))), 'web');
 
 const SECURITY_HEADERS = {
@@ -487,7 +488,7 @@ function classifyVhostError(error) {
   if (/No linked vhost found/i.test(msg)) {
     return 404;
   }
-  if (/ENOENT|caddy|systemctl|not found|failed/i.test(msg)) {
+  if (/ENOENT|caddy|systemctl|launchctl|not found|failed/i.test(msg)) {
     return 409;
   }
   if (/Invalid|Cannot combine|must include|does not exist|not a directory/i.test(msg)) {
@@ -498,7 +499,7 @@ function classifyVhostError(error) {
 
 function formatVhostError(error) {
   const msg = String(error?.message ?? 'Operation failed');
-  if (/spawn caddy ENOENT|vhost-caddy\.service/i.test(msg)) {
+  if (/spawn caddy ENOENT|vhost-caddy\.service|dev\.vhost\.caddy/i.test(msg)) {
     return `${msg}. Run setup first: ${SETUP_COMMAND}`;
   }
   return msg;

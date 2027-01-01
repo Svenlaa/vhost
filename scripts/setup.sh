@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/setup-macos.sh" "$@"
+fi
+
 NON_INTERACTIVE=0
 CLI_SCAN_DIRS=""
 CLI_TLD=""

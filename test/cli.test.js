@@ -135,14 +135,14 @@ test('SSR CLI flags and service commands invoke vhost methods', async () => {
         driver: 'nuxt-ssr',
         mode: 'ssr',
         upstream: 'http://127.0.0.1:4100',
-        ssrUnit: 'vhost-ssr-nuxt-app-test.service',
+        ssrUnit: 'vhost-ssr-nuxt-app.test.service',
         ssl: true,
       };
     },
     controlSsrService: async (siteName, action) => {
       calls.push(['service', siteName, action]);
       return {
-        site: { serverName: 'nuxt-app.test', ssrUnit: 'vhost-ssr-nuxt-app-test.service' },
+        site: { serverName: 'nuxt-app.test', ssrUnit: 'vhost-ssr-nuxt-app.test.service' },
         serviceStatus: action === 'stop' ? 'inactive' : 'active',
       };
     },
@@ -164,7 +164,7 @@ test('SSR CLI flags and service commands invoke vhost methods', async () => {
   assert.deepEqual(calls[2], ['service', 'nuxt-app', 'stop']);
   assert.deepEqual(calls[3], ['service', 'nuxt-app', 'restart']);
   assert.deepEqual(calls[4], ['restart-caddy']);
-  assert.match(output[0], /vhost-ssr-nuxt-app-test\.service/);
+  assert.match(output[0], /vhost-ssr-nuxt-app\.test\.service/);
   assert.equal(output[4], 'Caddy restarted');
 });
 

@@ -233,7 +233,7 @@ async function handleRequest(req, res, ctx) {
           siteName: typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : undefined,
           projectDir: typeof body.projectDir === 'string' && body.projectDir.trim() ? body.projectDir.trim() : undefined,
           target: typeof body.target === 'string' && body.target.trim() ? body.target.trim() : undefined,
-          port: body.port !== undefined && body.port !== '' ? String(body.port) : undefined,
+          port: body.port !== undefined && body.port !== null && body.port !== '' ? String(body.port) : undefined,
           proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
           staticMode: Boolean(body.staticMode),
           ssrMode: Boolean(body.ssrMode),
@@ -250,7 +250,7 @@ async function handleRequest(req, res, ctx) {
 
     const sslMatch = pathname.match(/^\/api\/sites\/([^/]+)\/ssl$/);
     if (method === 'POST' && sslMatch) {
-      const serverName = decodeURIComponent(sslMatch[1]);
+      const serverName = decodePathParam(sslMatch[1]);
       const body = await readJsonBody(req);
       if (typeof body.ssl !== 'boolean') {
         sendJson(res, 400, { error: 'Expected boolean "ssl" field' });
@@ -269,7 +269,7 @@ async function handleRequest(req, res, ctx) {
 
     const serviceMatch = pathname.match(/^\/api\/sites\/([^/]+)\/service$/);
     if (method === 'POST' && serviceMatch) {
-      const serverName = decodeURIComponent(serviceMatch[1]);
+      const serverName = decodePathParam(serviceMatch[1]);
       const body = await readJsonBody(req);
       if (body.action !== 'start' && body.action !== 'stop' && body.action !== 'restart') {
         sendJson(res, 400, { error: 'Expected "action" to be "start", "stop", or "restart"' });
@@ -286,14 +286,14 @@ async function handleRequest(req, res, ctx) {
 
     const siteMatch = pathname.match(/^\/api\/sites\/([^/]+)$/);
     if (method === 'PUT' && siteMatch) {
-      const existingName = decodeURIComponent(siteMatch[1]);
+      const existingName = decodePathParam(siteMatch[1]);
       const body = await readJsonBody(req);
       try {
         const site = await ctx.vhost.update(existingName, {
           siteName: typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : undefined,
           projectDir: typeof body.projectDir === 'string' && body.projectDir.trim() ? body.projectDir.trim() : undefined,
           target: typeof body.target === 'string' && body.target.trim() ? body.target.trim() : undefined,
-          port: body.port !== undefined && body.port !== '' ? String(body.port) : undefined,
+          port: body.port !== undefined && body.port !== null && body.port !== '' ? String(body.port) : undefined,
           proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
           staticMode: Boolean(body.staticMode),
           ssrMode: Boolean(body.ssrMode),
@@ -309,7 +309,7 @@ async function handleRequest(req, res, ctx) {
     }
 
     if (method === 'DELETE' && siteMatch) {
-      const serverName = decodeURIComponent(siteMatch[1]);
+      const serverName = decodePathParam(siteMatch[1]);
       try {
         const site = await ctx.vhost.unlink({ siteName: serverName });
         sendJson(res, 200, { site });
@@ -355,13 +355,26 @@ async function handleRequest(req, res, ctx) {
 
     if (method === 'POST' && pathname === '/api/open') {
       const body = await readJsonBody(req);
-      const result = await ctx.launcher(body.action, body.path, { configFile: ctx.configFile });
+      const result = await ctx.launcher(body.action, body.path, {
+        configFile: ctx.configFile,
+        allowedRoot: ctx.allowedRoot,
+      });
       sendJson(res, 200, result);
       return;
     }
   }
 
   sendJson(res, 404, { error: 'Not found' });
+}
+
+function decodePathParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    const error = new Error('Invalid URL-encoded site parameter');
+    error.statusCode = 400;
+    throw error;
+  }
 }
 
 function getBoundPort(server) {

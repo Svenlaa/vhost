@@ -64,11 +64,19 @@ const FRAMEWORK_SPECS = [
     defaultPort: 5173,
     staticCandidates: ['dist'],
     preferStaticBuild: true,
+    spaStatic: true,
   },
 ];
 
 const FRAMEWORK_LABELS = new Map(FRAMEWORK_SPECS.map((spec) => [spec.name, spec.label]));
+const SPA_STATIC_DRIVERS = new Set(
+  FRAMEWORK_SPECS.filter((spec) => spec.spaStatic).map((spec) => `${spec.name}-static`),
+);
 export const WEB_FRAMEWORK_NAMES = new Set(FRAMEWORK_SPECS.map((spec) => spec.name));
+
+export function isSpaStaticDriver(driver) {
+  return SPA_STATIC_DRIVERS.has(driver);
+}
 
 export function prettyDriver(driver) {
   if (!driver) {
@@ -96,19 +104,15 @@ export function prettyDriver(driver) {
   return FRAMEWORK_LABELS.get(driver) ?? driver;
 }
 
-const FALLBACK_SSR_CANDIDATES = [
-  { entry: '.output/server/index.mjs' },
-  { entry: '.next/standalone/server.js' },
-  { entry: 'dist/server/entry.mjs' },
-  { entry: 'build/index.js' },
-];
+const FALLBACK_SSR_CANDIDATES = FRAMEWORK_SPECS
+  .flatMap((spec) => (spec.ssrCandidates ?? []).filter((candidate) => !candidate.marker));
 
 export function isProxyTarget(value) {
   if (typeof value !== 'string') {
     return false;
   }
   const trimmed = value.trim();
-  return /^:?\d+$/.test(trimmed) || /^https?:\/\//i.test(trimmed);
+  return /^:?\d+$/.test(trimmed) || /^https?:\/\//i.test(trimmed) || /^[a-z0-9.-]+:\d+$/i.test(trimmed);
 }
 
 export function normalizeProxyTarget(value) {

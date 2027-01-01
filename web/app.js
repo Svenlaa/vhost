@@ -1010,7 +1010,7 @@ function openLinkDialogForSite(site) {
   elements.linkDialogTitle.textContent = `Configure ${site.serverName}`;
   elements.linkSubmitBtn.textContent = 'Save Changes';
   const tldSuffix = new RegExp(`\\.${state.tld.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-  elements.linkSiteName.value = site.serverName.replace(tldSuffix, '').replace(/\.test$/i, '');
+  elements.linkSiteName.value = site.serverName.replace(tldSuffix, '');
   elements.linkProjectDir.value = site.projectRoot ?? site.documentRoot ?? '';
   elements.linkMode.value = site.mode === 'proxy'
     ? 'proxy'

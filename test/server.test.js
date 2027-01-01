@@ -22,6 +22,7 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
   const launched = [];
   const vhost = new Vhost({
     cwd: appDir,
+    tld: 'test',
     vhostsFile,
     reloadCommand: 'caddy reload',
     restartCommand: 'systemctl --user restart vhost-caddy.service',
@@ -37,8 +38,8 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
     configFile,
     allowedRoot: root,
     availableLaunchers: async () => ({ ide: true, agy: true, terminal: true, files: true }),
-    launcher: async (action, path) => {
-      launched.push({ action, path });
+    launcher: async (action, path, opts) => {
+      launched.push({ action, path, allowedRoot: opts?.allowedRoot });
       return { launched: true, action, path };
     },
   });
@@ -173,7 +174,13 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
       body: JSON.stringify({ action: 'ide', path: appDir }),
     });
     assert.equal(openRes.status, 200);
-    assert.deepEqual(launched, [{ action: 'ide', path: appDir }]);
+    assert.deepEqual(launched, [{ action: 'ide', path: appDir, allowedRoot: root }]);
+
+    const badEncodeRes = await fetch(`${baseUrl}/api/sites/%ZZ`, {
+      method: 'DELETE',
+      headers: { 'X-Vhost-Token': token },
+    });
+    assert.equal(badEncodeRes.status, 400);
 
     const delRes = await fetch(`${baseUrl}/api/sites/demo-renamed.test`, {
       method: 'DELETE',
@@ -270,7 +277,7 @@ test('launchAction validates action allowlist and blocks paths outside allowedRo
     const spawned = [];
     const result = await launchAction('terminal', inside, {
       allowedRoot: root,
-      commands: { ghostty: '/usr/bin/ghostty', agyIde: null, agyApp: '/home/devuser/Applications/antigravity_app.appimage', files: null },
+      commands: { terminal: '/usr/bin/ghostty', ide: null, agy: '/home/devuser/Applications/antigravity_app.appimage', files: null },
       spawner: (bin, args, opts) => {
         spawned.push({ bin, args, opts });
         return { unref() {} };
@@ -284,7 +291,7 @@ test('launchAction validates action allowlist and blocks paths outside allowedRo
 
     const agyResult = await launchAction('agy', inside, {
       allowedRoot: root,
-      commands: { ghostty: '/usr/bin/ghostty', agyIde: null, agyApp: '/home/devuser/Applications/antigravity_app.appimage', files: null },
+      commands: { terminal: '/usr/bin/ghostty', ide: null, agy: '/home/devuser/Applications/antigravity_app.appimage', files: null },
       spawner: (bin, args, opts) => {
         spawned.push({ bin, args, opts });
         return { unref() {} };

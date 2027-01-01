@@ -6,7 +6,7 @@ import http from 'node:http';
 import { promisify } from 'node:util';
 import dns from 'node:dns/promises';
 import { DEFAULT_TLD, getSetupScriptPath, loadConfig, normalizeTld } from './config.js';
-import { resolveTarget } from './drivers.js';
+import { isSpaStaticDriver, resolveTarget } from './drivers.js';
 import { SsrServiceManager, ssrUnitName } from './ssr.js';
 
 const execFileAsync = promisify(execFile);
@@ -146,20 +146,16 @@ export class Vhost {
     await this.writeAndApply(previous, next, { reload });
 
     if (reload) {
-      if (site.mode === 'ssr') {
-        const ssrPort = portFromUrl(site.upstream);
-        await this.ssrManager.installAndStart({
-          serverName: site.serverName,
-          projectRoot: site.projectRoot,
-          ssrEntry: site.ssrEntry,
-          ssrArgs: site.ssrArgs,
-          port: ssrPort,
-          ssl: site.ssl,
-          unitName: site.ssrUnit,
-        });
-      }
-      if (existingSite?.mode === 'ssr' && existingSite.ssrUnit && (site.mode !== 'ssr' || site.ssrUnit !== existingSite.ssrUnit)) {
-        await this.ssrManager.remove(existingSite.ssrUnit);
+      try {
+        if (existingSite?.mode === 'ssr' && existingSite.ssrUnit && (site.mode !== 'ssr' || site.ssrUnit !== existingSite.ssrUnit)) {
+          await this.ssrManager.remove(existingSite.ssrUnit);
+        }
+        if (site.mode === 'ssr') {
+          await this.syncSsrService(site);
+        }
+      } catch (error) {
+        await this.rollbackVhosts(previous);
+        throw error;
       }
     }
 
@@ -207,20 +203,17 @@ export class Vhost {
     await this.writeAndApply(previous, next, { reload });
 
     if (reload) {
-      if (updated.mode === 'ssr') {
-        const ssrPort = portFromUrl(updated.upstream);
-        await this.ssrManager.installAndStart({
-          serverName: updated.serverName,
-          projectRoot: updated.projectRoot,
-          ssrEntry: updated.ssrEntry,
-          ssrArgs: updated.ssrArgs,
-          port: ssrPort,
-          ssl: updated.ssl,
-          unitName: updated.ssrUnit,
-        });
-      }
-      if (existing.mode === 'ssr' && existing.ssrUnit && (updated.mode !== 'ssr' || existing.ssrUnit !== updated.ssrUnit)) {
-        await this.ssrManager.remove(existing.ssrUnit);
+      try {
+        // Remove old unit BEFORE starting the renamed unit so the reused port is released first.
+        if (existing.mode === 'ssr' && existing.ssrUnit && (updated.mode !== 'ssr' || existing.ssrUnit !== updated.ssrUnit)) {
+          await this.ssrManager.remove(existing.ssrUnit);
+        }
+        if (updated.mode === 'ssr') {
+          await this.syncSsrService(updated);
+        }
+      } catch (error) {
+        await this.rollbackVhosts(previous);
+        throw error;
       }
     }
 
@@ -350,18 +343,31 @@ export class Vhost {
     await this.writeAndApply(previous, next, { reload });
 
     if (reload && updated.mode === 'ssr' && updated.ssrUnit) {
-      await this.ssrManager.installAndStart({
-        serverName: updated.serverName,
-        projectRoot: updated.projectRoot,
-        ssrEntry: updated.ssrEntry,
-        ssrArgs: updated.ssrArgs,
-        port: portFromUrl(updated.upstream),
-        ssl: updated.ssl,
-        unitName: updated.ssrUnit,
-      });
+      await this.syncSsrService(updated);
     }
 
     return updated;
+  }
+
+  async syncSsrService(site) {
+    return this.ssrManager.installAndStart({
+      serverName: site.serverName,
+      projectRoot: site.projectRoot,
+      ssrEntry: site.ssrEntry,
+      ssrArgs: site.ssrArgs,
+      port: portFromUrl(site.upstream),
+      ssl: site.ssl,
+      unitName: site.ssrUnit,
+    });
+  }
+
+  async rollbackVhosts(previous) {
+    try {
+      await this.writeVhosts(previous);
+      await this.reload();
+    } catch {
+      // Best-effort rollback when SSR start fails.
+    }
   }
 
   async listSites(directory) {
@@ -599,7 +605,7 @@ export class Vhost {
 export function normalizeSiteName(siteName, tld = DEFAULT_TLD) {
   const cleanTld = normalizeTld(tld);
   const tldRegex = new RegExp(`\\.${RegExp.escape(cleanTld)}$`, 'i');
-  const withoutTld = String(siteName).trim().replace(tldRegex, '').replace(/\.test$/i, '');
+  const withoutTld = String(siteName).trim().replace(tldRegex, '');
   const labels = withoutTld
     .split('.')
     .map((label) => label
@@ -667,7 +673,7 @@ export function renderVhostBlock(site) {
 }
 
 function renderStaticDirectives(site) {
-  const tryFiles = site.driver === 'vite-static'
+  const tryFiles = isSpaStaticDriver(site.driver)
     ? 'try_files {path}.html {path} {path}/index.html /index.html'
     : 'try_files {path}.html {path} {path}/index.html';
   return [
@@ -727,6 +733,11 @@ function renderProxyDirectives(site) {
 }
 
 function escapeCaddyString(value) {
+  if (/[\r\n\0]/.test(String(value ?? ''))) {
+    const error = new Error('Invalid Caddy path: must not contain newlines or null bytes');
+    error.statusCode = 400;
+    throw error;
+  }
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
@@ -737,7 +748,8 @@ function upsertManagedBlock(content, id, block) {
   const pattern = managedBlockPattern(id);
 
   if (pattern.test(content)) {
-    return content.replace(pattern, managed);
+    // Use function replacement so `$` sequences (e.g. `$&`, `$$`) in paths are never expanded.
+    return content.replace(pattern, () => managed);
   }
 
   const prefix = content.trimEnd();
@@ -786,12 +798,16 @@ export function parseManagedSites(content) {
     const ssl = /^https:\/\//m.test(body);
     const rootMatch = body.match(/root\s+\*\s+"([^"]+)"/);
     const proxyMatch = body.match(/reverse_proxy\s+(\S+)/);
+    const rawUpstream = proxyMatch ? proxyMatch[1] : null;
+    const upstream = rawUpstream && !/^https?:\/\//i.test(rawUpstream)
+      ? `http://${rawUpstream}`
+      : rawUpstream;
     sites.push({
       serverName,
       driver: 'unknown',
-      mode: proxyMatch ? 'proxy' : 'static',
+      mode: upstream ? 'proxy' : 'static',
       ...(rootMatch ? { documentRoot: rootMatch[1] } : {}),
-      ...(proxyMatch ? { upstream: proxyMatch[1] } : {}),
+      ...(upstream ? { upstream } : {}),
       ssl,
     });
   }

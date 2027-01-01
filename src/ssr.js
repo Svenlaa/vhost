@@ -15,9 +15,10 @@ export const DEFAULT_SYSTEMD_USER_DIR = join(homedir(), '.config', 'systemd', 'u
 export function ssrUnitName(serverName) {
   const slug = String(serverName ?? '')
     .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/[^a-z0-9.-]+/g, '-')
     .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'app';
+    .replace(/\.+/g, '.')
+    .replace(/^[-.]+|[-.]+$/g, '') || 'app';
   return `vhost-ssr-${slug}.service`;
 }
 
@@ -76,11 +77,29 @@ function isPortFree(port, host) {
   });
 }
 
+function assertNoControlChars(value, label) {
+  if (/[\r\n\0]/.test(String(value ?? ''))) {
+    const error = new Error(`Invalid ${label}: must not contain newlines or null bytes`);
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
 function quoteSystemdArg(value) {
-  return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
+  assertNoControlChars(value, 'systemd argument');
+  return `"${String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/%/g, '%%')
+    .replace(/\$/g, '$$$$')}"`;
 }
 
 export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArgs = [], port, ssl = true, nodeBin }) {
+  assertNoControlChars(serverName, 'serverName');
+  assertNoControlChars(projectRoot, 'projectRoot');
+  assertNoControlChars(ssrEntry, 'ssrEntry');
+  assertNoControlChars(nodeBin, 'nodeBin');
+
   const nodeDir = dirname(nodeBin);
   const pathEnv = `${nodeDir}:%h/.local/bin:/usr/local/bin:/usr/bin`;
   const origin = `${ssl ? 'https' : 'http'}://${serverName}`;
@@ -102,7 +121,7 @@ export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArg
     '',
     '[Service]',
     'Type=simple',
-    `WorkingDirectory=${projectRoot}`,
+    `WorkingDirectory=${quoteSystemdArg(projectRoot)}`,
     // WHY: systemd Environment= takes precedence over Node --env-file-if-exists, so the allocated loopback
     // PORT/NITRO_PORT/HOSTNAME and SvelteKit ORIGIN cannot be overridden by a project's .env file.
     'Environment=NODE_ENV=production',
@@ -112,7 +131,7 @@ export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArg
     'Environment=NITRO_HOST=127.0.0.1',
     `Environment=NITRO_PORT=${port}`,
     `Environment=ORIGIN=${origin}`,
-    `Environment=PATH=${pathEnv}`,
+    `Environment=${quoteSystemdArg(`PATH=${pathEnv}`)}`,
     `ExecStart=${execParts.join(' ')}`,
     'Restart=on-failure',
     'RestartSec=2',

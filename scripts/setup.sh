@@ -466,7 +466,7 @@ if [[ -n "${NODE_BIN}" ]]; then
 fi
 
 DASHBOARD_HOST="vhost.${VHOST_TLD}"
-if [[ ! -f "${VHOST_CONFIG_DIR}/Caddyfile" ]] || ! grep -q "${DASHBOARD_HOST}" "${VHOST_CONFIG_DIR}/Caddyfile"; then
+if [[ ! -f "${VHOST_CONFIG_DIR}/Caddyfile" ]] || ! grep -qF "${DASHBOARD_HOST}" "${VHOST_CONFIG_DIR}/Caddyfile"; then
   cat >"${VHOST_CONFIG_DIR}/Caddyfile" <<EOF
 {
     admin localhost:2019
@@ -482,7 +482,7 @@ http://${DASHBOARD_HOST} {
     redir https://{host}{uri} permanent
 }
 
-import ${VHOST_CONFIG_DIR}/vhosts.caddy
+import "${VHOST_CONFIG_DIR}/vhosts.caddy"
 EOF
 fi
 
@@ -510,7 +510,7 @@ After=network.target
 [Service]
 Type=simple
 Environment=PATH=%h/.local/share/pnpm/bin:%h/.local/bin:/usr/local/bin:/usr/bin
-ExecStart=${NODE_BIN} ${REPO_DIR}/bin/vhost dashboard
+ExecStart="${NODE_BIN}" "${REPO_DIR}/bin/vhost" dashboard
 Restart=on-failure
 RestartSec=2
 
@@ -525,8 +525,8 @@ After=network-online.target
 
 [Service]
 Type=notify
-ExecStart=${CADDY_BIN} run --environ --config %h/.config/vhost/Caddyfile
-ExecReload=${CADDY_BIN} reload --config %h/.config/vhost/Caddyfile --force
+ExecStart="${CADDY_BIN}" run --environ --config "%h/.config/vhost/Caddyfile"
+ExecReload="${CADDY_BIN}" reload --config "%h/.config/vhost/Caddyfile" --force
 TimeoutStopSec=5s
 Restart=on-failure
 PrivateTmp=true

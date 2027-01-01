@@ -190,19 +190,19 @@ export async function launchAction(action, targetPath, options = {}) {
 
   switch (action) {
     case 'ide':
-      bin = commands.ide ?? commands.agyIde;
+      bin = commands.ide;
       args = [dirPath];
       break;
     case 'agy':
       // WHY: AppImage builds need --no-sandbox and DESKTOPINTEGRATION=1 to launch cleanly detached.
-      bin = commands.agy ?? commands.agyApp;
+      bin = commands.agy;
       args = bin && bin.toLowerCase().endsWith('.appimage')
         ? ['--no-sandbox', dirPath]
         : [dirPath];
       env = { ...process.env, DESKTOPINTEGRATION: '1' };
       break;
     case 'terminal':
-      bin = commands.terminal ?? commands.ghostty;
+      bin = commands.terminal;
       args = bin ? terminalArgsFor(bin, dirPath) : [];
       break;
     case 'files':
@@ -225,6 +225,9 @@ export async function launchAction(action, targetPath, options = {}) {
     env,
   });
 
+  if (child && typeof child.once === 'function') {
+    child.once('error', () => {});
+  }
   if (child && typeof child.unref === 'function') {
     child.unref();
   }

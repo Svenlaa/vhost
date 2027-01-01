@@ -61,6 +61,7 @@ test('scripts/setup.sh passes bash -n, uses global-scope DNS IP, and avoids thir
 
 test('every FRAMEWORK_SPEC has consistent prettyDriver labels and dashboard icon mappings', async () => {
   const appJs = await readFile(join(REPO_ROOT, 'web', 'app.js'), 'utf8');
+  const appCss = await readFile(join(REPO_ROOT, 'web', 'app.css'), 'utf8');
 
   for (const spec of FRAMEWORK_SPECS) {
     assert.equal(prettyDriver(spec.name), spec.label);
@@ -72,6 +73,7 @@ test('every FRAMEWORK_SPEC has consistent prettyDriver labels and dashboard icon
 
   for (const name of WEB_FRAMEWORK_NAMES) {
     assert.match(appJs, new RegExp(`case '${name}':`), `web/app.js itemVisual() missing case '${name}'`);
+    assert.match(appCss, new RegExp(`\\.tone-${name}\\b`), `web/app.css missing .tone-${name} tint rule`);
   }
 });
 

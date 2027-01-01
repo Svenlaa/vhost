@@ -1132,7 +1132,7 @@ dialog::backdrop {
   .icon-btn,
   .btn,
   .search-hero,
-  .row-title a .ext-arrow {
+  .row-main-link .ext-arrow {
     transition: none;
   }
 }

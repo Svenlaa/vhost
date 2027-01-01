@@ -3,13 +3,16 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { isProxyTarget, normalizeProxyTarget, resolveTarget } from '../src/drivers.js';
+import { isProxyTarget, isSpaStaticDriver, normalizeProxyTarget, resolveTarget } from '../src/drivers.js';
 
 test('isProxyTarget and normalizeProxyTarget handle ports and URLs', () => {
   assert.equal(isProxyTarget('3000'), true);
   assert.equal(isProxyTarget(':4321'), true);
+  assert.equal(isProxyTarget('localhost:3000'), true);
   assert.equal(isProxyTarget('http://localhost:3000'), true);
   assert.equal(isProxyTarget('https://127.0.0.1:8443'), true);
+  assert.equal(isSpaStaticDriver('vite-static'), true);
+  assert.equal(isSpaStaticDriver('astro-static'), false);
   assert.equal(isProxyTarget('clipback'), false);
   assert.equal(isProxyTarget('./site'), false);
 

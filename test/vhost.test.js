@@ -257,6 +257,7 @@ test('writeAndApply rolls back vhosts.caddy if reload/validation fails', async (
 
   const vhost = new Vhost({
     cwd: projectDir,
+    tld: 'test',
     vhostsFile,
     reloadCommand: 'caddy reload',
     runner: async () => {
@@ -304,10 +305,11 @@ test('SSR lifecycle allocates/reuses ports, preserves Host header, controls serv
 
   const vhost = new Vhost({
     cwd: projectDir,
+    tld: 'test',
     vhostsFile,
     reloadCommand: 'caddy reload',
-    runner: async () => {},
     ssrManager,
+    runner: async () => {},
   });
 
   try {
@@ -316,7 +318,7 @@ test('SSR lifecycle allocates/reuses ports, preserves Host header, controls serv
     assert.equal(linked.mode, 'ssr');
     assert.equal(linked.upstream, 'http://127.0.0.1:4100');
     assert.equal(linked.preserveHost, true);
-    assert.equal(linked.ssrUnit, 'vhost-ssr-my-nuxt-test.service');
+    assert.equal(linked.ssrUnit, 'vhost-ssr-my-nuxt.test.service');
 
     const caddyText = await readFile(vhostsFile, 'utf8');
     assert.doesNotMatch(caddyText, /header_up Host/);
@@ -328,11 +330,14 @@ test('SSR lifecycle allocates/reuses ports, preserves Host header, controls serv
     const started = await vhost.controlSsrService('my-nuxt', 'start');
     assert.equal(started.serviceStatus, 'active');
 
-    // Rename reuses port and removes old unit
+    // Rename reuses port and removes old unit BEFORE starting the new unit
+    ssrEvents.length = 0;
     const renamed = await vhost.update('my-nuxt.test', { siteName: 'nuxt-v2', projectDir, ssrMode: true });
     assert.equal(renamed.upstream, 'http://127.0.0.1:4100');
-    assert.equal(renamed.ssrUnit, 'vhost-ssr-nuxt-v2-test.service');
-    assert.ok(ssrEvents.some(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-my-nuxt-test.service'));
+    assert.equal(renamed.ssrUnit, 'vhost-ssr-nuxt-v2.test.service');
+    const removeIdx = ssrEvents.findIndex(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-my-nuxt.test.service');
+    const installIdx = ssrEvents.findIndex(([ev, opts]) => ev === 'install' && opts.unitName === 'vhost-ssr-nuxt-v2.test.service');
+    assert.ok(removeIdx >= 0 && installIdx > removeIdx, 'old SSR unit must be removed before starting renamed unit on reused port');
 
     // Removing .output does NOT prune SSR site while projectRoot still exists
     await rm(join(projectDir, '.output'), { recursive: true, force: true });
@@ -340,7 +345,46 @@ test('SSR lifecycle allocates/reuses ports, preserves Host header, controls serv
 
     // Unlink removes SSR unit
     await vhost.unlink({ siteName: 'nuxt-v2.test' });
-    assert.ok(ssrEvents.some(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-nuxt-v2-test.service'));
+    assert.ok(ssrEvents.some(([ev, unit]) => ev === 'remove' && unit === 'vhost-ssr-nuxt-v2.test.service'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('upsertManagedBlock preserves literal $ sequences and SSR failure rolls back vhosts.caddy', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vhost-dollar-'));
+  const dollarDir = join(root, 'app-$&-$$');
+  const vhostsFile = join(root, 'vhosts.caddy');
+  await mkdir(join(dollarDir, '.output', 'server'), { recursive: true });
+  await writeFile(join(dollarDir, 'nuxt.config.ts'), 'export default {};');
+  await writeFile(join(dollarDir, '.output', 'server', 'index.mjs'), 'export {};');
+
+  const vhost = new Vhost({
+    cwd: dollarDir,
+    tld: 'test',
+    vhostsFile,
+    reloadCommand: 'caddy reload',
+    runner: async () => {},
+    ssrManager: {
+      allocatePort: async () => 4109,
+      installAndStart: async () => { throw new Error('systemd boom'); },
+      remove: async () => {},
+    },
+  });
+
+  try {
+    // Dollar sequences in static site paths survive re-link/update intact
+    await vhost.link({ siteName: 'dollar', projectDir: dollarDir, staticMode: true });
+    await vhost.update('dollar.test', { siteName: 'dollar', projectDir: dollarDir, staticMode: true, ssl: false });
+    const afterUpdate = await readFile(vhostsFile, 'utf8');
+    assert.ok(afterUpdate.includes(dollarDir), 'path containing $& and $$ must not be expanded by String.replace');
+
+    // SSR installAndStart failure rolls back vhosts.caddy
+    await assert.rejects(
+      vhost.link({ siteName: 'broken-ssr', projectDir: dollarDir, ssrMode: true }),
+      /systemd boom/,
+    );
+    assert.doesNotMatch(await readFile(vhostsFile, 'utf8'), /broken-ssr\.test/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -360,6 +404,7 @@ async function createFixture() {
     commands,
     vhost: new Vhost({
       cwd: projectDir,
+      tld: 'test',
       vhostsFile,
       reloadCommand: 'caddy reload',
       restartCommand: 'systemctl --user restart vhost-caddy.service',

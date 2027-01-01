@@ -103,13 +103,13 @@ vhost dashboard --open           # Open https://vhost.test in your browser
 
 ### Auto-detected drivers
 
-- **Nuxt**: runs `.output/server/index.mjs` as a managed `systemd --user` service (loads `.env`/`.env.local`, binds a dedicated `127.0.0.1:4100+` port, preserves the `.test` `Host` header) when built with `nuxt build`; serves `.output/public` statically when built with `nuxt generate`; otherwise proxies `localhost:3000`.
-- **Astro**: serves `dist/` statically with clean URLs and `404.html` when built (no SSR entry); otherwise proxies `localhost:4321`.
-- **Next.js**: proxies `localhost:3000`.
-- **SvelteKit / Vite**: proxies `localhost:5173`.
-- **Static**: serves `public/`, `dist/`, or the project directory.
+- **Nuxt**: runs `.output/server/index.mjs` as a managed `systemd --user` service (`nuxt build`), serves `.output/public` statically (`nuxt generate`), or proxies `localhost:3000`.
+- **Next.js**: runs `.next/standalone/server.js` or `next start` (`.next/BUILD_ID`) as a managed service, serves `out/` statically (`output: 'export'`), or proxies `localhost:3000`.
+- **Astro**: runs `dist/server/entry.mjs` as a managed service (SSR), serves `dist/` statically with clean URLs and `404.html`, or proxies `localhost:4321`.
+- **SvelteKit**: runs `build/index.js` as a managed service (`adapter-node`, with `ORIGIN` set automatically), serves `build/` statically, or proxies `localhost:5173`.
+- **Vite**: serves `dist/` statically with SPA `/index.html` fallback, or proxies `localhost:5173`.
 
-*(Pass `--ssr` to force a built SSR server, or use `vhost start|stop|restart|logs [site-name]` and the dashboard `⋯` menu to manage it. Ports in `package.json` `scripts.dev` or `.env` are detected automatically.)*
+*(Built SSR services load `.env`/`.env.local`, bind a dedicated `127.0.0.1:4100+` port, and preserve the `.test` `Host` header. Pass `--ssr` to force a built SSR server, `--static` to force static output, or use `vhost start|stop|restart|logs [site-name]` and the dashboard `⋯` menu to manage services.)*
 
 ## Tests
 

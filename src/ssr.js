@@ -78,9 +78,20 @@ function quoteSystemdArg(value) {
   return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
 }
 
-export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, port, nodeBin }) {
+export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArgs = [], port, ssl = true, nodeBin }) {
   const nodeDir = dirname(nodeBin);
   const pathEnv = `${nodeDir}:%h/.local/bin:/usr/local/bin:/usr/bin`;
+  const origin = `${ssl ? 'https' : 'http'}://${serverName}`;
+  const formattedArgs = ssrArgs
+    .map((arg) => quoteSystemdArg(String(arg).replace(/\{port\}/g, String(port))))
+    .join(' ');
+  const execParts = [
+    quoteSystemdArg(nodeBin),
+    '--env-file-if-exists=.env',
+    '--env-file-if-exists=.env.local',
+    quoteSystemdArg(ssrEntry),
+    ...(formattedArgs ? [formattedArgs] : []),
+  ];
 
   return [
     '[Unit]',
@@ -92,11 +103,13 @@ export function renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, port, 
     `WorkingDirectory=${projectRoot}`,
     'Environment=NODE_ENV=production',
     'Environment=HOST=127.0.0.1',
+    'Environment=HOSTNAME=127.0.0.1',
     `Environment=PORT=${port}`,
     'Environment=NITRO_HOST=127.0.0.1',
     `Environment=NITRO_PORT=${port}`,
+    `Environment=ORIGIN=${origin}`,
     `Environment=PATH=${pathEnv}`,
-    `ExecStart=${quoteSystemdArg(nodeBin)} --env-file-if-exists=.env --env-file-if-exists=.env.local ${quoteSystemdArg(ssrEntry)}`,
+    `ExecStart=${execParts.join(' ')}`,
     'Restart=on-failure',
     'RestartSec=2',
     '',
@@ -123,9 +136,9 @@ export class SsrServiceManager {
     return this.portAllocator(usedPorts);
   }
 
-  async installAndStart({ serverName, projectRoot, ssrEntry, port, unitName = ssrUnitName(serverName) }) {
+  async installAndStart({ serverName, projectRoot, ssrEntry, ssrArgs = [], port, ssl = true, unitName = ssrUnitName(serverName) }) {
     const nodeBin = this.nodeBin ?? await findNodeBinary();
-    const content = renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, port, nodeBin });
+    const content = renderSsrServiceUnit({ serverName, projectRoot, ssrEntry, ssrArgs, port, ssl, nodeBin });
     await mkdir(this.systemdUserDir, { recursive: true });
     await writeFile(this.unitPath(unitName), content, 'utf8');
 

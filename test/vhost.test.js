@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Vhost, normalizeSiteName, renderVhostBlock } from '../src/vhost.js';
+import { Vhost, normalizeSiteName, parseManagedSites, renderVhostBlock } from '../src/vhost.js';
 
 test('normalizeSiteName strips .test and supports subdomains', () => {
   assert.equal(normalizeSiteName('Clipback_Site.test'), 'clipback-site');
@@ -73,6 +73,31 @@ test('renderVhostBlock emits clean URL try_files and 404.html handling for stati
   assert.match(block, /try_files \{path\}\.html \{path\} \{path\}\/index\.html/);
   assert.match(block, /handle_errors \{/);
   assert.match(block, /rewrite \* \/404\.html/);
+
+  const viteBlock = renderVhostBlock({
+    serverName: 'spa.test',
+    projectRoot: '/tmp/spa',
+    driver: 'vite-static',
+    mode: 'static',
+    documentRoot: '/tmp/spa/dist',
+    ssl: true,
+  });
+  assert.match(viteBlock, /try_files \{path\}\.html \{path\} \{path\}\/index\.html \/index\.html/);
+
+  const nextSsrBlock = renderVhostBlock({
+    serverName: 'next.test',
+    projectRoot: '/tmp/next',
+    driver: 'next-ssr',
+    mode: 'ssr',
+    ssrEntry: '/tmp/next/node_modules/next/dist/bin/next',
+    ssrArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
+    ssrUnit: 'vhost-ssr-next-test.service',
+    upstream: 'http://127.0.0.1:4101',
+    ssl: true,
+    preserveHost: true,
+  });
+  const [parsedNext] = parseManagedSites(`# vhost:start next.test\n${nextSsrBlock}\n# vhost:end next.test\n`);
+  assert.deepEqual(parsedNext.ssrArgs, ['start', '-H', '127.0.0.1', '-p', '{port}']);
 });
 
 test('link, secure, unsecure, and unlink manage Caddyfile blocks cleanly', async () => {

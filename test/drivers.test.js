@@ -125,7 +125,13 @@ test('prefers static dist build for Astro unless SSR entry or explicit proxy is 
     await writeFile(join(ssrDir, 'dist', 'server', 'entry.mjs'), 'export {};');
 
     assert.deepEqual(await resolveTarget(ssrDir), {
-      driver: 'astro',
+      driver: 'astro-ssr',
+      mode: 'ssr',
+      ssrEntry: join(ssrDir, 'dist', 'server', 'entry.mjs'),
+    });
+
+    assert.deepEqual(await resolveTarget(ssrDir, { port: 4321 }), {
+      driver: 'proxy',
       mode: 'proxy',
       upstream: 'http://localhost:4321',
     });
@@ -252,6 +258,96 @@ test('auto-detects built Nuxt SSR and static generate outputs, and validates exp
     await rm(ssrDir, { recursive: true, force: true });
     await rm(staticDir, { recursive: true, force: true });
     await rm(unbuiltDir, { recursive: true, force: true });
+  }
+});
+
+test('auto-detects built Next.js, SvelteKit, and Vite outputs', async () => {
+  const nextStandalone = await makeTempDir();
+  const nextExport = await makeTempDir();
+  const nextStart = await makeTempDir();
+  const svelteSsr = await makeTempDir();
+  const svelteStatic = await makeTempDir();
+  const viteStatic = await makeTempDir();
+
+  try {
+    // Next.js standalone
+    await writeFile(join(nextStandalone, 'next.config.ts'), 'export default {};');
+    await mkdir(join(nextStandalone, '.next', 'standalone'), { recursive: true });
+    await writeFile(join(nextStandalone, '.next', 'standalone', 'server.js'), '');
+    assert.deepEqual(await resolveTarget(nextStandalone), {
+      driver: 'next-ssr',
+      mode: 'ssr',
+      ssrEntry: join(nextStandalone, '.next', 'standalone', 'server.js'),
+    });
+
+    // Next.js static export wins over .next/BUILD_ID
+    await writeFile(join(nextExport, 'next.config.ts'), 'export default {};');
+    await mkdir(join(nextExport, '.next'), { recursive: true });
+    await writeFile(join(nextExport, '.next', 'BUILD_ID'), 'abc123');
+    await mkdir(join(nextExport, 'out'), { recursive: true });
+    await writeFile(join(nextExport, 'out', 'index.html'), '<h1>exported</h1>');
+    assert.deepEqual(await resolveTarget(nextExport), {
+      driver: 'next-static',
+      mode: 'static',
+      documentRoot: join(nextExport, 'out'),
+    });
+
+    // Next.js standard build uses `next start`
+    await writeFile(join(nextStart, 'next.config.ts'), 'export default {};');
+    await mkdir(join(nextStart, '.next'), { recursive: true });
+    await writeFile(join(nextStart, '.next', 'BUILD_ID'), 'abc123');
+    await mkdir(join(nextStart, 'node_modules', 'next', 'dist', 'bin'), { recursive: true });
+    await writeFile(join(nextStart, 'node_modules', 'next', 'dist', 'bin', 'next'), '');
+    assert.deepEqual(await resolveTarget(nextStart), {
+      driver: 'next-ssr',
+      mode: 'ssr',
+      ssrEntry: join(nextStart, 'node_modules', 'next', 'dist', 'bin', 'next'),
+      ssrArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
+    });
+
+    // SvelteKit adapter-node vs static
+    await writeFile(join(svelteSsr, 'svelte.config.js'), 'export default {};');
+    await writeFile(join(svelteSsr, 'package.json'), JSON.stringify({ devDependencies: { '@sveltejs/kit': '^2.0.0' } }));
+    await mkdir(join(svelteSsr, 'build'), { recursive: true });
+    await writeFile(join(svelteSsr, 'build', 'index.js'), '');
+    assert.deepEqual(await resolveTarget(svelteSsr), {
+      driver: 'sveltekit-ssr',
+      mode: 'ssr',
+      ssrEntry: join(svelteSsr, 'build', 'index.js'),
+    });
+
+    await writeFile(join(svelteStatic, 'svelte.config.js'), 'export default {};');
+    await writeFile(join(svelteStatic, 'package.json'), JSON.stringify({ devDependencies: { '@sveltejs/kit': '^2.0.0' } }));
+    await mkdir(join(svelteStatic, 'build'), { recursive: true });
+    await writeFile(join(svelteStatic, 'build', 'index.html'), '<h1>svelte static</h1>');
+    assert.deepEqual(await resolveTarget(svelteStatic), {
+      driver: 'sveltekit-static',
+      mode: 'static',
+      documentRoot: join(svelteStatic, 'build'),
+    });
+
+    // Vite static & rejects --ssr clearly
+    await writeFile(join(viteStatic, 'vite.config.ts'), 'export default {};');
+    await mkdir(join(viteStatic, 'dist'), { recursive: true });
+    await writeFile(join(viteStatic, 'dist', 'index.html'), '<h1>vite</h1>');
+    assert.deepEqual(await resolveTarget(viteStatic), {
+      driver: 'vite-static',
+      mode: 'static',
+      documentRoot: join(viteStatic, 'dist'),
+    });
+    await assert.rejects(
+      resolveTarget(viteStatic, { ssrMode: true }),
+      /vite produces a static build/,
+    );
+  } finally {
+    await Promise.all([
+      rm(nextStandalone, { recursive: true, force: true }),
+      rm(nextExport, { recursive: true, force: true }),
+      rm(nextStart, { recursive: true, force: true }),
+      rm(svelteSsr, { recursive: true, force: true }),
+      rm(svelteStatic, { recursive: true, force: true }),
+      rm(viteStatic, { recursive: true, force: true }),
+    ]);
   }
 });
 

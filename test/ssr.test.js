@@ -30,12 +30,26 @@ test('renderSsrServiceUnit produces production systemd unit with env-file suppor
   assert.match(unit, /WorkingDirectory=\/home\/devuser\/dev\/clipback/);
   assert.match(unit, /Environment=NODE_ENV=production/);
   assert.match(unit, /Environment=HOST=127\.0\.0\.1/);
+  assert.match(unit, /Environment=HOSTNAME=127\.0\.0\.1/);
   assert.match(unit, /Environment=PORT=4102/);
   assert.match(unit, /Environment=NITRO_HOST=127\.0\.0\.1/);
   assert.match(unit, /Environment=NITRO_PORT=4102/);
+  assert.match(unit, /Environment=ORIGIN=https:\/\/clipback\.test/);
   assert.match(unit, /ExecStart="\/usr\/bin\/node" --env-file-if-exists=\.env --env-file-if-exists=\.env\.local "\/home\/devuser\/dev\/clipback\/\.output\/server\/index\.mjs"/);
   assert.match(unit, /Restart=on-failure/);
   assert.match(unit, /WantedBy=default\.target/);
+
+  const nextUnit = renderSsrServiceUnit({
+    serverName: 'web.test',
+    projectRoot: '/home/devuser/dev/web',
+    ssrEntry: '/home/devuser/dev/web/node_modules/next/dist/bin/next',
+    ssrArgs: ['start', '-H', '127.0.0.1', '-p', '{port}'],
+    port: 4105,
+    ssl: false,
+    nodeBin: '/usr/bin/node',
+  });
+  assert.match(nextUnit, /Environment=ORIGIN=http:\/\/web\.test/);
+  assert.match(nextUnit, /"\/home\/devuser\/dev\/web\/node_modules\/next\/dist\/bin\/next" "start" "-H" "127\.0\.0\.1" "-p" "4105"/);
 });
 
 test('allocateSsrPort skips used and already-bound ports', async () => {

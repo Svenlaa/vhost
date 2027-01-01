@@ -12,7 +12,7 @@ const FRAMEWORK_SPECS = [
     staticCandidates: ['.output/public', 'dist'],
     preferStaticBuild: true,
     preferSsrBuild: true,
-    ssrEntry: '.output/server/index.mjs',
+    ssrCandidates: [{ entry: '.output/server/index.mjs' }],
   },
   {
     name: 'next',
@@ -21,6 +21,12 @@ const FRAMEWORK_SPECS = [
     envKeys: ['PORT'],
     defaultPort: 3000,
     staticCandidates: ['out'],
+    preferStaticBuild: true,
+    preferSsrBuild: true,
+    ssrCandidates: [
+      { entry: '.next/standalone/server.js' },
+      { marker: '.next/BUILD_ID', entry: 'node_modules/next/dist/bin/next', args: ['start', '-H', '127.0.0.1', '-p', '{port}'] },
+    ],
   },
   {
     name: 'astro',
@@ -30,7 +36,8 @@ const FRAMEWORK_SPECS = [
     defaultPort: 4321,
     staticCandidates: ['dist'],
     preferStaticBuild: true,
-    ssrEntry: 'dist/server/entry.mjs',
+    preferSsrBuild: true,
+    ssrCandidates: [{ entry: 'dist/server/entry.mjs' }],
   },
   {
     name: 'sveltekit',
@@ -40,7 +47,9 @@ const FRAMEWORK_SPECS = [
     envKeys: ['PORT'],
     defaultPort: 5173,
     staticCandidates: ['build'],
-    ssrEntry: 'build/index.js',
+    preferStaticBuild: true,
+    preferSsrBuild: true,
+    ssrCandidates: [{ entry: 'build/index.js' }],
   },
   {
     name: 'vite',
@@ -49,7 +58,15 @@ const FRAMEWORK_SPECS = [
     envKeys: ['PORT'],
     defaultPort: 5173,
     staticCandidates: ['dist'],
+    preferStaticBuild: true,
   },
+];
+
+const FALLBACK_SSR_CANDIDATES = [
+  { entry: '.output/server/index.mjs' },
+  { entry: '.next/standalone/server.js' },
+  { entry: 'dist/server/entry.mjs' },
+  { entry: 'build/index.js' },
 ];
 
 export function isProxyTarget(value) {
@@ -127,21 +144,26 @@ export async function resolveTarget(projectDir, options = {}) {
   const framework = await detectFramework(projectDir, pkg);
 
   if (ssrMode) {
-    const candidates = framework?.ssrEntry
-      ? [framework.ssrEntry]
-      : ['.output/server/index.mjs', 'dist/server/entry.mjs', 'build/index.js'];
-    for (const candidate of candidates) {
-      const fullPath = join(projectDir, candidate);
-      if (await exists(fullPath)) {
-        return {
-          driver: framework ? `${framework.name}-ssr` : 'ssr',
-          mode: 'ssr',
-          ssrEntry: fullPath,
-        };
-      }
+    if (framework && !framework.ssrCandidates?.length) {
+      const error = new Error(
+        `${framework.name} produces a static build (${framework.staticCandidates[0] ?? 'dist'}). Use --static or auto-detect instead of --ssr.`,
+      );
+      error.statusCode = 400;
+      throw error;
     }
-    const expected = candidates[0];
-    const error = new Error(`Built SSR server not found (${expected}). Build the project first (e.g. "pnpm build" or "nuxt build").`);
+
+    const candidates = framework?.ssrCandidates ?? FALLBACK_SSR_CANDIDATES;
+    const match = await findSsrCandidate(projectDir, candidates);
+    if (match) {
+      return {
+        driver: framework ? `${framework.name}-ssr` : 'ssr',
+        mode: 'ssr',
+        ...match,
+      };
+    }
+
+    const expected = candidates.map((candidate) => candidate.marker ?? candidate.entry).join(' or ');
+    const error = new Error(`Built SSR server not found (${expected}). Build the project first (e.g. "pnpm build").`);
     error.statusCode = 400;
     throw error;
   }
@@ -167,30 +189,45 @@ export async function resolveTarget(projectDir, options = {}) {
   }
 
   if (framework) {
-    if (framework.preferSsrBuild && framework.ssrEntry) {
-      const ssrPath = join(projectDir, framework.ssrEntry);
-      if (await exists(ssrPath)) {
+    const ssrCandidates = framework.ssrCandidates ?? [];
+    const primarySsr = ssrCandidates.filter((candidate) => !candidate.marker);
+    const markerSsr = ssrCandidates.filter((candidate) => candidate.marker);
+
+    // 1. Primary SSR server entries (e.g. .output/server/index.mjs, .next/standalone/server.js, dist/server/entry.mjs, build/index.js)
+    if (framework.preferSsrBuild && primarySsr.length > 0) {
+      const match = await findSsrCandidate(projectDir, primarySsr);
+      if (match) {
         return {
           driver: `${framework.name}-ssr`,
           mode: 'ssr',
-          ssrEntry: ssrPath,
+          ...match,
         };
       }
     }
 
+    // 2. Built static output (checked before marker-based SSR so Next.js `output: 'export'` picks `out/` over `.next/BUILD_ID`)
     if (framework.preferStaticBuild) {
-      const hasSsrEntry = framework.ssrEntry && await exists(join(projectDir, framework.ssrEntry));
-      if (!hasSsrEntry) {
-        for (const candidate of framework.staticCandidates) {
-          const candidatePath = join(projectDir, candidate);
-          if (await exists(join(candidatePath, 'index.html'))) {
-            return {
-              driver: `${framework.name}-static`,
-              mode: 'static',
-              documentRoot: candidatePath,
-            };
-          }
+      for (const candidate of framework.staticCandidates) {
+        const candidatePath = join(projectDir, candidate);
+        if (await exists(join(candidatePath, 'index.html'))) {
+          return {
+            driver: `${framework.name}-static`,
+            mode: 'static',
+            documentRoot: candidatePath,
+          };
         }
+      }
+    }
+
+    // 3. Marker-based SSR server entries (e.g. Next.js `.next/BUILD_ID` + `next start`)
+    if (framework.preferSsrBuild && markerSsr.length > 0) {
+      const match = await findSsrCandidate(projectDir, markerSsr);
+      if (match) {
+        return {
+          driver: `${framework.name}-ssr`,
+          mode: 'ssr',
+          ...match,
+        };
       }
     }
 
@@ -224,6 +261,22 @@ export async function resolveTarget(projectDir, options = {}) {
     mode: 'static',
     documentRoot: projectDir,
   };
+}
+
+async function findSsrCandidate(projectDir, candidates) {
+  for (const candidate of candidates) {
+    if (candidate.marker && !await exists(join(projectDir, candidate.marker))) {
+      continue;
+    }
+    const entryPath = join(projectDir, candidate.entry);
+    if (await exists(entryPath)) {
+      return {
+        ssrEntry: entryPath,
+        ...(candidate.args?.length ? { ssrArgs: candidate.args } : {}),
+      };
+    }
+  }
+  return null;
 }
 
 async function detectFramework(projectDir, pkg) {

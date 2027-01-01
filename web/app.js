@@ -7,6 +7,7 @@ const PRETTY_DRIVERS = {
   'nuxt-ssr': 'Nuxt SSR',
   next: 'Next.js',
   'next-static': 'Next.js',
+  'next-ssr': 'Next.js SSR',
   astro: 'Astro',
   'astro-static': 'Astro',
   'astro-ssr': 'Astro SSR',
@@ -578,6 +579,7 @@ function itemVisual(item) {
       return { icon: 'i-zap', tone: 'tone-vite' };
     case 'next':
     case 'next-static':
+    case 'next-ssr':
       return { icon: 'i-code', tone: 'tone-next' };
     case 'sveltekit':
     case 'sveltekit-static':
@@ -602,7 +604,10 @@ function formatTarget(item) {
     return item.upstream.replace(/^https?:\/\//, '');
   }
   if (item.mode === 'ssr' && item.ssrEntry) {
-    return shortenPath(item.ssrEntry);
+    if (item.ssrEntry.endsWith('/next')) {
+      return 'next start';
+    }
+    return relativeSubdir(item.path, item.ssrEntry) || shortenPath(item.ssrEntry);
   }
   return shortenPath(item.documentRoot);
 }

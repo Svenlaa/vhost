@@ -105,6 +105,7 @@ export class Vhost {
         driver: resolved.driver,
         mode: 'ssr',
         ssrEntry: resolved.ssrEntry,
+        ...(resolved.ssrArgs?.length ? { ssrArgs: resolved.ssrArgs } : {}),
         ssrUnit: ssrUnitName(serverName),
         upstream: `http://127.0.0.1:${ssrPort}`,
         ssl: Boolean(ssl),
@@ -149,7 +150,9 @@ export class Vhost {
           serverName: site.serverName,
           projectRoot: site.projectRoot,
           ssrEntry: site.ssrEntry,
+          ssrArgs: site.ssrArgs,
           port: ssrPort,
+          ssl: site.ssl,
           unitName: site.ssrUnit,
         });
       }
@@ -208,7 +211,9 @@ export class Vhost {
           serverName: updated.serverName,
           projectRoot: updated.projectRoot,
           ssrEntry: updated.ssrEntry,
+          ssrArgs: updated.ssrArgs,
           port: ssrPort,
+          ssl: updated.ssl,
           unitName: updated.ssrUnit,
         });
       }
@@ -341,6 +346,18 @@ export class Vhost {
     const updated = { ...existing, ssl: Boolean(ssl) };
     const next = upsertManagedBlock(previous, updated.serverName, renderVhostBlock(updated));
     await this.writeAndApply(previous, next, { reload });
+
+    if (reload && updated.mode === 'ssr' && updated.ssrUnit) {
+      await this.ssrManager.installAndStart({
+        serverName: updated.serverName,
+        projectRoot: updated.projectRoot,
+        ssrEntry: updated.ssrEntry,
+        ssrArgs: updated.ssrArgs,
+        port: portFromUrl(updated.upstream),
+        ssl: updated.ssl,
+        unitName: updated.ssrUnit,
+      });
+    }
 
     return updated;
   }
@@ -606,7 +623,13 @@ export function renderVhostBlock(site) {
     ...(site.mode === 'static'
       ? { documentRoot: site.documentRoot }
       : { upstream: site.upstream }),
-    ...(site.mode === 'ssr' ? { ssrEntry: site.ssrEntry, ssrUnit: site.ssrUnit } : {}),
+    ...(site.mode === 'ssr'
+      ? {
+        ssrEntry: site.ssrEntry,
+        ...(site.ssrArgs?.length ? { ssrArgs: site.ssrArgs } : {}),
+        ssrUnit: site.ssrUnit,
+      }
+      : {}),
     ssl: Boolean(site.ssl),
     ...(isUpstreamMode ? { preserveHost: Boolean(site.preserveHost) } : {}),
   };
@@ -641,10 +664,13 @@ export function renderVhostBlock(site) {
 }
 
 function renderStaticDirectives(site) {
+  const tryFiles = site.driver === 'vite-static'
+    ? 'try_files {path}.html {path} {path}/index.html /index.html'
+    : 'try_files {path}.html {path} {path}/index.html';
   return [
     `root * "${escapeCaddyString(site.documentRoot)}"`,
     'encode zstd gzip',
-    'try_files {path}.html {path} {path}/index.html',
+    tryFiles,
     'file_server',
     'handle_errors {',
     '    @404 expression `{err.status_code} == 404`',
@@ -741,6 +767,7 @@ export function parseManagedSites(content) {
           ...(meta.documentRoot ? { documentRoot: meta.documentRoot } : {}),
           ...(meta.upstream ? { upstream: meta.upstream } : {}),
           ...(meta.ssrEntry ? { ssrEntry: meta.ssrEntry } : {}),
+          ...(Array.isArray(meta.ssrArgs) && meta.ssrArgs.length ? { ssrArgs: meta.ssrArgs } : {}),
           ...(meta.ssrUnit ? { ssrUnit: meta.ssrUnit } : {}),
           ssl: Boolean(meta.ssl),
           ...(mode === 'proxy' || mode === 'ssr' ? { preserveHost: Boolean(meta.preserveHost) } : {}),

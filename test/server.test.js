@@ -191,6 +191,53 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
     const putCfgData = await putCfgRes.json();
     assert.deepEqual(putCfgData.scanDirs, [altScanDir]);
     assert.equal(putCfgData.launchers.ide, 'code');
+
+    // SSR service control endpoint rejects invalid action and returns 404/400 properly
+    const badActionRes = await fetch(`${baseUrl}/api/sites/demo.test/service`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Vhost-Token': token,
+      },
+      body: JSON.stringify({ action: 'explode' }),
+    });
+    assert.equal(badActionRes.status, 400);
+
+    const nuxtDir = join(scanDir, 'ssr-app');
+    await mkdir(join(nuxtDir, '.output', 'server'), { recursive: true });
+    await writeFile(join(nuxtDir, 'nuxt.config.ts'), 'export default {};');
+    await writeFile(join(nuxtDir, '.output', 'server', 'index.mjs'), 'export {};');
+    vhost.ssrManager = {
+      allocatePort: async () => 4123,
+      installAndStart: async () => {},
+      start: async () => {},
+      stop: async () => {},
+      restart: async () => {},
+      status: async () => 'active',
+      remove: async () => {},
+    };
+
+    const ssrLinkRes = await fetch(`${baseUrl}/api/sites`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Vhost-Token': token,
+      },
+      body: JSON.stringify({ siteName: 'ssr-app', projectDir: nuxtDir, ssrMode: true }),
+    });
+    assert.equal(ssrLinkRes.status, 201);
+
+    const ssrRestartRes = await fetch(`${baseUrl}/api/sites/ssr-app.test/service`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Vhost-Token': token,
+      },
+      body: JSON.stringify({ action: 'restart' }),
+    });
+    assert.equal(ssrRestartRes.status, 200);
+    const ssrRestartData = await ssrRestartRes.json();
+    assert.equal(ssrRestartData.serviceStatus, 'active');
   } finally {
     await new Promise((resolvePromise) => server.close(resolvePromise));
     await rm(root, { recursive: true, force: true });

@@ -74,15 +74,18 @@ Leave launcher fields blank to auto-detect (`code`, `cursor`, `zed`, `codium`, `
 ## CLI Usage
 
 ```sh
-vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--root <dir>] [--insecure] [--preserve-host]
+vhost link [site-name] [target] [--port <port>] [--proxy <url|port>] [--static] [--ssr] [--root <dir>] [--insecure] [--preserve-host]
 vhost proxy [site-name] <port|url> [--insecure] [--preserve-host]
 vhost unlink [site-name]
 vhost secure [site-name]
 vhost unsecure [site-name]
+vhost start [site-name]
+vhost stop [site-name]
+vhost restart [site-name]
+vhost logs [site-name] [--lines <n>] [--follow]
 vhost list [directory] [--json]
 vhost info [--json]
 vhost prune [--json]
-vhost restart
 vhost doctor [--json]
 vhost dashboard [--port <port>] [--open]
 vhost setup
@@ -100,12 +103,13 @@ vhost dashboard --open           # Open https://vhost.test in your browser
 
 ### Auto-detected drivers
 
+- **Nuxt**: runs `.output/server/index.mjs` as a managed `systemd --user` service (loads `.env`/`.env.local`, binds a dedicated `127.0.0.1:4100+` port, preserves the `.test` `Host` header) when built with `nuxt build`; serves `.output/public` statically when built with `nuxt generate`; otherwise proxies `localhost:3000`.
 - **Astro**: serves `dist/` statically with clean URLs and `404.html` when built (no SSR entry); otherwise proxies `localhost:4321`.
-- **Nuxt / Next.js**: proxies `localhost:3000`.
+- **Next.js**: proxies `localhost:3000`.
 - **SvelteKit / Vite**: proxies `localhost:5173`.
 - **Static**: serves `public/`, `dist/`, or the project directory.
 
-*(Ports in `package.json` `scripts.dev` or `.env` are detected automatically.)*
+*(Pass `--ssr` to force a built SSR server, or use `vhost start|stop|restart|logs [site-name]` and the dashboard `⋯` menu to manage it. Ports in `package.json` `scripts.dev` or `.env` are detected automatically.)*
 
 ## Tests
 

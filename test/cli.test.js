@@ -116,8 +116,56 @@ test('help lists supported commands', async () => {
   const [output] = await captureOutput(() => main(['help']));
   assert.match(output, /vhost link/);
   assert.match(output, /vhost proxy/);
+  assert.match(output, /vhost start/);
+  assert.match(output, /vhost stop/);
+  assert.match(output, /vhost restart/);
+  assert.match(output, /vhost logs/);
   assert.match(output, /vhost doctor/);
   assert.match(output, /vhost setup/);
+});
+
+test('SSR CLI flags and service commands invoke vhost methods', async () => {
+  const calls = [];
+  const vhost = {
+    cwd: '/tmp/nuxt-app',
+    link: async (opts) => {
+      calls.push(['link', opts]);
+      return {
+        serverName: 'nuxt-app.test',
+        driver: 'nuxt-ssr',
+        mode: 'ssr',
+        upstream: 'http://127.0.0.1:4100',
+        ssrUnit: 'vhost-ssr-nuxt-app-test.service',
+        ssl: true,
+      };
+    },
+    controlSsrService: async (siteName, action) => {
+      calls.push(['service', siteName, action]);
+      return {
+        site: { serverName: 'nuxt-app.test', ssrUnit: 'vhost-ssr-nuxt-app-test.service' },
+        serviceStatus: action === 'stop' ? 'inactive' : 'active',
+      };
+    },
+    restart: async () => {
+      calls.push(['restart-caddy']);
+    },
+  };
+
+  const output = await captureOutput(async () => {
+    await main(['link', '--ssr'], { vhost });
+    await main(['start', 'nuxt-app'], { vhost });
+    await main(['stop', 'nuxt-app'], { vhost });
+    await main(['restart', 'nuxt-app'], { vhost });
+    await main(['restart'], { vhost });
+  });
+
+  assert.equal(calls[0][1].ssrMode, true);
+  assert.deepEqual(calls[1], ['service', 'nuxt-app', 'start']);
+  assert.deepEqual(calls[2], ['service', 'nuxt-app', 'stop']);
+  assert.deepEqual(calls[3], ['service', 'nuxt-app', 'restart']);
+  assert.deepEqual(calls[4], ['restart-caddy']);
+  assert.match(output[0], /vhost-ssr-nuxt-app-test\.service/);
+  assert.equal(output[4], 'Caddy restarted');
 });
 
 async function captureOutput(callback) {

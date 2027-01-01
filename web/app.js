@@ -4,12 +4,15 @@ const csrfToken = document.querySelector('meta[name="vhost-token"]')?.content ??
 const PRETTY_DRIVERS = {
   nuxt: 'Nuxt',
   'nuxt-static': 'Nuxt',
+  'nuxt-ssr': 'Nuxt SSR',
   next: 'Next.js',
   'next-static': 'Next.js',
   astro: 'Astro',
   'astro-static': 'Astro',
+  'astro-ssr': 'Astro SSR',
   sveltekit: 'SvelteKit',
   'sveltekit-static': 'SvelteKit',
+  'sveltekit-ssr': 'SvelteKit SSR',
   vite: 'Vite',
   'vite-static': 'Vite',
   proxy: 'Proxy',
@@ -564,9 +567,11 @@ function itemVisual(item) {
   switch (item.driver) {
     case 'nuxt':
     case 'nuxt-static':
+    case 'nuxt-ssr':
       return { icon: 'i-layers', tone: 'tone-nuxt' };
     case 'astro':
     case 'astro-static':
+    case 'astro-ssr':
       return { icon: 'i-rocket', tone: 'tone-astro' };
     case 'vite':
     case 'vite-static':
@@ -576,6 +581,7 @@ function itemVisual(item) {
       return { icon: 'i-code', tone: 'tone-next' };
     case 'sveltekit':
     case 'sveltekit-static':
+    case 'sveltekit-ssr':
       return { icon: 'i-zap', tone: 'tone-sveltekit' };
     case 'proxy':
       return { icon: 'i-server', tone: 'tone-proxy' };
@@ -592,16 +598,23 @@ function shortenPath(path) {
 }
 
 function formatTarget(item) {
-  if (item.mode === 'proxy' && item.upstream) {
+  if ((item.mode === 'proxy' || item.mode === 'ssr') && item.upstream) {
     return item.upstream.replace(/^https?:\/\//, '');
+  }
+  if (item.mode === 'ssr' && item.ssrEntry) {
+    return shortenPath(item.ssrEntry);
   }
   return shortenPath(item.documentRoot);
 }
 
-function createLivePill(live) {
+function createLivePill(live, serviceStatus = null) {
   const pill = createEl('span', `live-pill ${live.reachable ? 'is-live' : 'is-offline'}`);
   if (live.reachable) {
     pill.append(createEl('span', 'status-dot is-ok'), document.createTextNode(`Live :${live.port}`));
+  } else if (serviceStatus === 'failed') {
+    pill.append(createEl('span', 'status-dot is-err'), document.createTextNode('Failed'));
+  } else if (serviceStatus && serviceStatus !== 'active') {
+    pill.append(document.createTextNode('Stopped'));
   } else {
     pill.append(document.createTextNode(`Offline :${live.port}`));
   }
@@ -651,8 +664,8 @@ function buildSiteRow(site, index) {
   title.append(document.createTextNode(site.serverName), extIcon);
   titleLine.append(title);
 
-  if (site.mode === 'proxy' && site.live) {
-    titleLine.append(createLivePill(site.live));
+  if ((site.mode === 'proxy' || site.mode === 'ssr') && site.live) {
+    titleLine.append(createLivePill(site.live, site.serviceStatus));
   }
   if (!site.ssl) {
     titleLine.append(createEl('span', 'http-pill', 'HTTP'));
@@ -662,7 +675,7 @@ function buildSiteRow(site, index) {
   meta.append(createEl('span', '', PRETTY_DRIVERS[site.driver] ?? site.driver));
   meta.append(createEl('span', 'meta-sep', '·'));
   const target = createEl('span', 'meta-path mono', formatTarget(site));
-  target.title = site.mode === 'proxy' ? site.upstream : site.documentRoot;
+  target.title = site.mode === 'static' ? site.documentRoot : site.upstream;
   meta.append(target);
 
   if (site.git?.isGit && site.git.branch) {
@@ -693,6 +706,23 @@ function buildSiteRow(site, index) {
         closePopover(menu);
         handleOpen('terminal', targetDir, 'Terminal');
       }),
+    );
+  }
+  if (site.mode === 'ssr') {
+    const isRunning = site.serviceStatus === 'active' || site.live?.reachable;
+    menu.append(
+      createMenuItem('i-refresh', 'Restart server', () => {
+        closePopover(menu);
+        handleSiteService(site, 'restart');
+      }),
+      createMenuItem(
+        isRunning ? 'i-server' : 'i-zap',
+        isRunning ? 'Stop server' : 'Start server',
+        () => {
+          closePopover(menu);
+          handleSiteService(site, isRunning ? 'stop' : 'start');
+        },
+      ),
     );
   }
   menu.append(
@@ -750,7 +780,11 @@ function buildWebAppRow(project, index) {
   if (targetText) {
     meta.append(createEl('span', 'meta-sep', '·'));
     const targetSpan = createEl('span', 'meta-path mono', targetText);
-    targetSpan.title = project.mode === 'proxy' ? project.upstream : project.documentRoot;
+    targetSpan.title = project.mode === 'proxy'
+      ? project.upstream
+      : project.mode === 'ssr'
+        ? project.ssrEntry
+        : project.documentRoot;
     meta.append(targetSpan);
   }
   if (project.git?.isGit && project.git.branch) {
@@ -993,7 +1027,11 @@ function openLinkDialogForSite(site) {
   const tldSuffix = new RegExp(`\\.${state.tld.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
   elements.linkSiteName.value = site.serverName.replace(tldSuffix, '').replace(/\.test$/i, '');
   elements.linkProjectDir.value = site.projectRoot ?? site.documentRoot ?? '';
-  elements.linkMode.value = site.mode === 'proxy' ? 'proxy' : 'static';
+  elements.linkMode.value = site.mode === 'proxy'
+    ? 'proxy'
+    : site.mode === 'ssr'
+      ? 'ssr'
+      : 'static';
   elements.linkProxy.value = site.upstream ?? '';
   elements.linkRoot.value = site.mode === 'static'
     ? relativeSubdir(site.projectRoot, site.documentRoot)
@@ -1020,6 +1058,8 @@ async function handleLinkSubmit(event) {
 
   if (mode === 'proxy') {
     payload.proxy = elements.linkProxy.value.trim();
+  } else if (mode === 'ssr') {
+    payload.ssrMode = true;
   } else if (mode === 'static') {
     payload.staticMode = true;
     const root = elements.linkRoot.value.trim();
@@ -1090,6 +1130,20 @@ async function handleToggleSsl(site) {
     });
     await loadState();
     showToast(`${site.serverName} → ${nextSsl ? 'HTTPS' : 'HTTP'}`, 'ok');
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
+
+async function handleSiteService(site, action) {
+  try {
+    const data = await apiRequest(`/api/sites/${encodeURIComponent(site.serverName)}/service`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+    await loadState();
+    const verb = action === 'start' ? 'Started' : action === 'stop' ? 'Stopped' : 'Restarted';
+    showToast(`${verb} ${site.serverName} (${data.serviceStatus})`, 'ok');
   } catch (error) {
     showToast(error.message, 'error');
   }

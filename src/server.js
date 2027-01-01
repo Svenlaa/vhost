@@ -174,15 +174,18 @@ async function handleRequest(req, res, ctx) {
     const [sites, projects] = await Promise.all([
       Promise.all(rawSites.map(async (site) => {
         const iconDir = site.projectRoot ?? site.documentRoot;
-        const [git, live, favicon] = await Promise.all([
+        const isUpstream = site.mode === 'proxy' || site.mode === 'ssr';
+        const [git, live, serviceStatus, favicon] = await Promise.all([
           getGitInfo(iconDir),
-          site.mode === 'proxy' ? probeUpstream(site.upstream) : Promise.resolve(null),
+          isUpstream ? probeUpstream(site.upstream) : Promise.resolve(null),
+          site.mode === 'ssr' ? ctx.vhost.getSiteServiceStatus(site) : Promise.resolve(null),
           findProjectFavicon(iconDir),
         ]);
         return {
           ...site,
           git,
           live,
+          ...(serviceStatus ? { serviceStatus } : {}),
           faviconUrl: buildFaviconUrl(iconDir, favicon),
         };
       })),
@@ -230,6 +233,7 @@ async function handleRequest(req, res, ctx) {
           port: body.port !== undefined && body.port !== '' ? String(body.port) : undefined,
           proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
           staticMode: Boolean(body.staticMode),
+          ssrMode: Boolean(body.ssrMode),
           root: typeof body.root === 'string' && body.root.trim() ? body.root.trim() : undefined,
           ssl: body.ssl === undefined ? true : Boolean(body.ssl),
           preserveHost: Boolean(body.preserveHost),
@@ -260,6 +264,23 @@ async function handleRequest(req, res, ctx) {
       return;
     }
 
+    const serviceMatch = pathname.match(/^\/api\/sites\/([^/]+)\/service$/);
+    if (method === 'POST' && serviceMatch) {
+      const serverName = decodeURIComponent(serviceMatch[1]);
+      const body = await readJsonBody(req);
+      if (body.action !== 'start' && body.action !== 'stop' && body.action !== 'restart') {
+        sendJson(res, 400, { error: 'Expected "action" to be "start", "stop", or "restart"' });
+        return;
+      }
+      try {
+        const result = await ctx.vhost.controlSsrService(serverName, body.action);
+        sendJson(res, 200, result);
+      } catch (error) {
+        sendJson(res, classifyVhostError(error), { error: formatVhostError(error) });
+      }
+      return;
+    }
+
     const siteMatch = pathname.match(/^\/api\/sites\/([^/]+)$/);
     if (method === 'PUT' && siteMatch) {
       const existingName = decodeURIComponent(siteMatch[1]);
@@ -272,6 +293,7 @@ async function handleRequest(req, res, ctx) {
           port: body.port !== undefined && body.port !== '' ? String(body.port) : undefined,
           proxy: typeof body.proxy === 'string' && body.proxy.trim() ? body.proxy.trim() : undefined,
           staticMode: Boolean(body.staticMode),
+          ssrMode: Boolean(body.ssrMode),
           root: typeof body.root === 'string' && body.root.trim() ? body.root.trim() : undefined,
           ssl: body.ssl === undefined ? true : Boolean(body.ssl),
           preserveHost: Boolean(body.preserveHost),

@@ -280,7 +280,8 @@ export function convertAndroidVectorXml(rawXml, idPrefix) {
         const children = group.elements.join('');
         if (children) {
           const transformAttr = group.transform ? ` transform="${escapeXmlAttr(group.transform)}"` : '';
-          stack.at(-1).push(`<g${transformAttr}>${children}</g>`);
+          const parent = stack.at(-1);
+          (Array.isArray(parent) ? parent : parent.elements).push(`<g${transformAttr}>${children}</g>`);
         }
       }
       continue;

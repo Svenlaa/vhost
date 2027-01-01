@@ -7,16 +7,16 @@ import { findProjectFavicon, parseGitRemoteToWebUrl, probeUpstream, scanProjects
 
 test('parseGitRemoteToWebUrl handles SSH, ssh://, and HTTPS remotes', () => {
   assert.equal(
-    parseGitRemoteToWebUrl('git@github.com:Svenlaa/clipback-site.git'),
-    'https://github.com/Svenlaa/clipback-site',
+    parseGitRemoteToWebUrl('git@github.com:example/clipback-site.git'),
+    'https://github.com/example/clipback-site',
   );
   assert.equal(
     parseGitRemoteToWebUrl('ssh://git@gitlab.com/team/repo.git'),
     'https://gitlab.com/team/repo',
   );
   assert.equal(
-    parseGitRemoteToWebUrl('https://github.com/Svenlaa/svenlaa.eu.git'),
-    'https://github.com/Svenlaa/svenlaa.eu',
+    parseGitRemoteToWebUrl('https://github.com/example/example.org.git'),
+    'https://github.com/example/example.org',
   );
   assert.equal(parseGitRemoteToWebUrl('/local/path/repo'), null);
   assert.equal(parseGitRemoteToWebUrl(''), null);
@@ -238,6 +238,17 @@ test('convertAndroidVectorXml ignores XML comments and preserves group transform
   assert.doesNotMatch(converted?.body ?? '', /#FF0000/);
   assert.match(converted?.body ?? '', /<g transform="translate\(10 5\) scale\(0\.8 0\.8\)">/);
   assert.match(converted?.body ?? '', /fill="#00FF00"/);
+
+  const nested = convertAndroidVectorXml(`
+    <vector xmlns:android="http://schemas.android.com/apk/res/android" android:viewportWidth="108" android:viewportHeight="108">
+      <group android:translateX="4">
+        <group android:scaleX="0.5" android:scaleY="0.5">
+          <path android:fillColor="#0000FF" android:pathData="M0,0h10v10h-10z" />
+        </group>
+      </group>
+    </vector>
+  `, 'fg');
+  assert.equal(nested?.body, '<g transform="translate(4 0)"><g transform="scale(0.5 0.5)"><path d="M0,0h10v10h-10z" fill="#0000FF"/></g></g>');
 });
 
 test('probeUpstream handles invalid or offline upstreams gracefully', async () => {

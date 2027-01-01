@@ -15,7 +15,7 @@ test('normalizeSiteName strips .test and supports subdomains', () => {
 test('renderVhostBlock renders dual-stack localhost proxy with Host rewrite by default', () => {
   const block = renderVhostBlock({
     serverName: 'clipback-site.test',
-    projectRoot: '/home/sven/dev/clipback-site',
+    projectRoot: '/home/devuser/dev/clipback-site',
     driver: 'nuxt',
     mode: 'proxy',
     upstream: 'http://localhost:3000',
@@ -61,15 +61,15 @@ test('renderVhostBlock respects preserveHost and insecure mode', () => {
 
 test('renderVhostBlock emits clean URL try_files and 404.html handling for static sites', () => {
   const block = renderVhostBlock({
-    serverName: 'svenlaa.test',
-    projectRoot: '/home/sven/dev/svenlaa.eu',
+    serverName: 'example.test',
+    projectRoot: '/home/devuser/dev/example.org',
     driver: 'astro-static',
     mode: 'static',
-    documentRoot: '/home/sven/dev/svenlaa.eu/dist',
+    documentRoot: '/home/devuser/dev/example.org/dist',
     ssl: true,
   });
 
-  assert.match(block, /root \* "\/home\/sven\/dev\/svenlaa\.eu\/dist"/);
+  assert.match(block, /root \* "\/home\/devuser\/dev\/example\.org\/dist"/);
   assert.match(block, /try_files \{path\}\.html \{path\} \{path\}\/index\.html/);
   assert.match(block, /handle_errors \{/);
   assert.match(block, /rewrite \* \/404\.html/);

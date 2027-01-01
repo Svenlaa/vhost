@@ -48,12 +48,16 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
   const token = server.csrfToken;
 
   try {
-    // 1. Serves HTML with CSP & embedded token
+    // 1. Serves HTML with CSP & embedded token (and supports HEAD)
     const homeRes = await fetch(`${baseUrl}/`);
     assert.equal(homeRes.status, 200);
     assert.match(homeRes.headers.get('content-security-policy') ?? '', /default-src 'self'/);
     const html = await homeRes.text();
     assert.match(html, new RegExp(token));
+    for (const staticPath of ['/', '/app.css', '/app.js', '/favicon.svg']) {
+      const headRes = await fetch(`${baseUrl}${staticPath}`, { method: 'HEAD' });
+      assert.equal(headRes.status, 200, `HEAD ${staticPath} should return 200`);
+    }
 
     // 2. Rejects missing CSRF token on POST
     const noTokenRes = await fetch(`${baseUrl}/api/sites`, {
@@ -121,6 +125,9 @@ test('dashboard server serves HTML with CSP, enforces CSRF/Host/Origin, and supp
     assert.equal(favRes.status, 200);
     assert.match(favRes.headers.get('content-type') ?? '', /^image\/svg\+xml/);
     assert.match(favRes.headers.get('content-security-policy') ?? '', /sandbox/);
+
+    const favHeadRes = await fetch(`${baseUrl}${state.sites[0].faviconUrl}`, { method: 'HEAD' });
+    assert.equal(favHeadRes.status, 200);
 
     const selfFavRes = await fetch(`${baseUrl}/favicon.svg`);
     assert.equal(selfFavRes.status, 200);
@@ -263,7 +270,7 @@ test('launchAction validates action allowlist and blocks paths outside allowedRo
     const spawned = [];
     const result = await launchAction('terminal', inside, {
       allowedRoot: root,
-      commands: { ghostty: '/usr/bin/ghostty', agyIde: null, agyApp: '/home/sven/Applications/antigravity_app.appimage', files: null },
+      commands: { ghostty: '/usr/bin/ghostty', agyIde: null, agyApp: '/home/devuser/Applications/antigravity_app.appimage', files: null },
       spawner: (bin, args, opts) => {
         spawned.push({ bin, args, opts });
         return { unref() {} };
@@ -277,7 +284,7 @@ test('launchAction validates action allowlist and blocks paths outside allowedRo
 
     const agyResult = await launchAction('agy', inside, {
       allowedRoot: root,
-      commands: { ghostty: '/usr/bin/ghostty', agyIde: null, agyApp: '/home/sven/Applications/antigravity_app.appimage', files: null },
+      commands: { ghostty: '/usr/bin/ghostty', agyIde: null, agyApp: '/home/devuser/Applications/antigravity_app.appimage', files: null },
       spawner: (bin, args, opts) => {
         spawned.push({ bin, args, opts });
         return { unref() {} };
@@ -285,7 +292,7 @@ test('launchAction validates action allowlist and blocks paths outside allowedRo
     });
 
     assert.equal(agyResult.launched, true);
-    assert.equal(spawned[1].bin, '/home/sven/Applications/antigravity_app.appimage');
+    assert.equal(spawned[1].bin, '/home/devuser/Applications/antigravity_app.appimage');
     assert.equal(spawned[1].opts.shell, false);
     assert.equal(spawned[1].opts.env.DESKTOPINTEGRATION, '1');
     assert.deepEqual(spawned[1].args, ['--no-sandbox', inside]);

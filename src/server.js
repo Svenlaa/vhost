@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG_FILE, getSetupScriptPath, loadConfig, saveConfig } from './config.js';
+import { prettyDriver } from './drivers.js';
 import { describeLaunchers, detectAvailableLaunchers, launchAction, validateLaunchDirectory } from './launchers.js';
 import { buildFaviconUrl, findProjectFavicon, getGitInfo, probeUpstream, scanProjects } from './projects.js';
 import { Vhost } from './vhost.js';
@@ -86,7 +87,7 @@ async function handleRequest(req, res, ctx) {
   const method = (req.method ?? 'GET').toUpperCase();
   const pathname = url.pathname;
 
-  // Static assets
+  // Static assets — handle HEAD alongside GET for probes and curl -I checks.
   const isGetOrHead = method === 'GET' || method === 'HEAD';
   if (isGetOrHead && pathname === '/') {
     const html = await readFile(join(WEB_DIR, 'index.html'), 'utf8');
@@ -137,6 +138,7 @@ async function handleRequest(req, res, ctx) {
       ? Buffer.from(favicon.svgBody, 'utf8')
       : await readFile(favicon.path);
     res.writeHead(200, {
+      // WHY: sandboxed CSP prevents embedded scripts inside untrusted project SVGs from running.
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
@@ -183,6 +185,7 @@ async function handleRequest(req, res, ctx) {
         ]);
         return {
           ...site,
+          driverLabel: prettyDriver(site.driver),
           git,
           live,
           ...(serviceStatus ? { serviceStatus } : {}),

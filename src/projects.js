@@ -5,38 +5,13 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DEFAULT_TLD, loadConfig } from './config.js';
-import { resolveTarget } from './drivers.js';
+import { WEB_FRAMEWORK_NAMES, prettyDriver, resolveTarget } from './drivers.js';
 import { buildFaviconUrl, findProjectFavicon } from './favicons.js';
 
 const execFileAsync = promisify(execFile);
 const SELF_ROOT = resolve(dirname(dirname(fileURLToPath(import.meta.url))));
 
-const PRETTY_DRIVERS = {
-  nuxt: 'Nuxt',
-  'nuxt-static': 'Nuxt',
-  'nuxt-ssr': 'Nuxt SSR',
-  next: 'Next.js',
-  'next-static': 'Next.js',
-  'next-ssr': 'Next.js SSR',
-  astro: 'Astro',
-  'astro-static': 'Astro',
-  'astro-ssr': 'Astro SSR',
-  sveltekit: 'SvelteKit',
-  'sveltekit-static': 'SvelteKit',
-  'sveltekit-ssr': 'SvelteKit SSR',
-  vite: 'Vite',
-  'vite-static': 'Vite',
-  proxy: 'Proxy',
-  'static-public': 'Static Site',
-  'static-dist': 'Static Site',
-  static: 'Static Site',
-};
-
-const WEB_FRAMEWORK_DRIVERS = new Set(['nuxt', 'next', 'astro', 'sveltekit', 'vite']);
-
-export function prettyDriver(driver) {
-  return PRETTY_DRIVERS[driver] ?? driver ?? 'Project';
-}
+export { prettyDriver };
 
 export function getDefaultScanDirs(configFile) {
   return loadConfig(configFile).resolvedScanDirs;
@@ -199,7 +174,7 @@ export async function classifyProject(projectPath, detected, selfRoot = SELF_ROO
     };
   }
 
-  if (WEB_FRAMEWORK_DRIVERS.has(detected.driver.replace(/-(?:static|ssr)$/, ''))) {
+  if (WEB_FRAMEWORK_NAMES.has(detected.driver.replace(/-(?:static|ssr)$/, ''))) {
     return {
       kind: 'web',
       kindLabel: prettyDriver(detected.driver),

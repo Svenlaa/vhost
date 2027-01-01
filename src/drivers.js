@@ -5,6 +5,7 @@ import { parseEnv } from 'node:util';
 const FRAMEWORK_SPECS = [
   {
     name: 'nuxt',
+    label: 'Nuxt',
     configs: ['nuxt.config.ts', 'nuxt.config.js', 'nuxt.config.mjs', 'nuxt.config.cjs'],
     deps: ['nuxt'],
     envKeys: ['NUXT_PORT', 'PORT'],
@@ -16,6 +17,7 @@ const FRAMEWORK_SPECS = [
   },
   {
     name: 'next',
+    label: 'Next.js',
     configs: ['next.config.ts', 'next.config.js', 'next.config.mjs', 'next.config.cjs'],
     deps: ['next'],
     envKeys: ['PORT'],
@@ -30,6 +32,7 @@ const FRAMEWORK_SPECS = [
   },
   {
     name: 'astro',
+    label: 'Astro',
     configs: ['astro.config.ts', 'astro.config.js', 'astro.config.mjs', 'astro.config.cjs'],
     deps: ['astro'],
     envKeys: ['PORT'],
@@ -41,6 +44,7 @@ const FRAMEWORK_SPECS = [
   },
   {
     name: 'sveltekit',
+    label: 'SvelteKit',
     configs: ['svelte.config.js', 'svelte.config.ts', 'svelte.config.mjs'],
     deps: ['@sveltejs/kit'],
     requiredDeps: ['@sveltejs/kit'],
@@ -53,6 +57,7 @@ const FRAMEWORK_SPECS = [
   },
   {
     name: 'vite',
+    label: 'Vite',
     configs: ['vite.config.ts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cjs'],
     deps: ['vite'],
     envKeys: ['PORT'],
@@ -61,6 +66,35 @@ const FRAMEWORK_SPECS = [
     preferStaticBuild: true,
   },
 ];
+
+const FRAMEWORK_LABELS = new Map(FRAMEWORK_SPECS.map((spec) => [spec.name, spec.label]));
+export const WEB_FRAMEWORK_NAMES = new Set(FRAMEWORK_SPECS.map((spec) => spec.name));
+
+export function prettyDriver(driver) {
+  if (!driver) {
+    return 'Project';
+  }
+  if (driver === 'proxy') {
+    return 'Proxy';
+  }
+  if (driver === 'ssr') {
+    return 'SSR Server';
+  }
+  if (driver === 'static' || driver === 'static-public' || driver === 'static-dist') {
+    return 'Static Site';
+  }
+  const ssrMatch = driver.match(/^(.+)-ssr$/);
+  if (ssrMatch) {
+    const label = FRAMEWORK_LABELS.get(ssrMatch[1]);
+    return label ? `${label} SSR` : driver;
+  }
+  const staticMatch = driver.match(/^(.+)-static$/);
+  if (staticMatch) {
+    const label = FRAMEWORK_LABELS.get(staticMatch[1]);
+    return label ?? driver;
+  }
+  return FRAMEWORK_LABELS.get(driver) ?? driver;
+}
 
 const FALLBACK_SSR_CANDIDATES = [
   { entry: '.output/server/index.mjs' },
@@ -392,6 +426,7 @@ async function isDirectory(path) {
   }
 }
 
+export { FRAMEWORK_SPECS };
 export const internals = {
   parsePortFromScript,
   FRAMEWORK_SPECS,

@@ -1,27 +1,6 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const csrfToken = document.querySelector('meta[name="vhost-token"]')?.content ?? '';
 
-const PRETTY_DRIVERS = {
-  nuxt: 'Nuxt',
-  'nuxt-static': 'Nuxt',
-  'nuxt-ssr': 'Nuxt SSR',
-  next: 'Next.js',
-  'next-static': 'Next.js',
-  'next-ssr': 'Next.js SSR',
-  astro: 'Astro',
-  'astro-static': 'Astro',
-  'astro-ssr': 'Astro SSR',
-  sveltekit: 'SvelteKit',
-  'sveltekit-static': 'SvelteKit',
-  'sveltekit-ssr': 'SvelteKit SSR',
-  vite: 'Vite',
-  'vite-static': 'Vite',
-  proxy: 'Proxy',
-  'static-public': 'Static Site',
-  'static-dist': 'Static Site',
-  static: 'Static Site',
-};
-
 const state = {
   tld: 'test',
   sites: [],
@@ -64,6 +43,7 @@ const elements = {
   linkDialog: document.getElementById('link-dialog'),
   linkDialogTitle: document.getElementById('link-dialog-title'),
   linkTldSuffix: document.getElementById('link-tld-suffix'),
+  linkPreserveHostTld: document.getElementById('link-preserve-host-tld'),
   linkSubmitBtn: document.getElementById('link-submit-btn'),
   newLinkBtn: document.getElementById('new-link-btn'),
   linkForm: document.getElementById('link-form'),
@@ -394,6 +374,12 @@ async function loadState({ notify = false } = {}) {
     if (elements.linkTldSuffix) {
       elements.linkTldSuffix.textContent = `.${state.tld}`;
     }
+    if (elements.linkPreserveHostTld) {
+      elements.linkPreserveHostTld.textContent = `.${state.tld}`;
+    }
+    if (elements.sitesEmpty) {
+      elements.sitesEmpty.textContent = `No linked .${state.tld} sites yet — link a web app below or click + Link.`;
+    }
     render();
     if (notify) {
       showToast('Refreshed', 'ok');
@@ -565,25 +551,17 @@ function itemVisual(item) {
     return { icon: 'i-folder', tone: 'tone-repo' };
   }
 
-  switch (item.driver) {
+  const baseDriver = String(item.driver ?? '').replace(/-(?:static|ssr)$/, '');
+  switch (baseDriver) {
     case 'nuxt':
-    case 'nuxt-static':
-    case 'nuxt-ssr':
       return { icon: 'i-layers', tone: 'tone-nuxt' };
     case 'astro':
-    case 'astro-static':
-    case 'astro-ssr':
       return { icon: 'i-rocket', tone: 'tone-astro' };
     case 'vite':
-    case 'vite-static':
       return { icon: 'i-zap', tone: 'tone-vite' };
     case 'next':
-    case 'next-static':
-    case 'next-ssr':
       return { icon: 'i-code', tone: 'tone-next' };
     case 'sveltekit':
-    case 'sveltekit-static':
-    case 'sveltekit-ssr':
       return { icon: 'i-zap', tone: 'tone-sveltekit' };
     case 'proxy':
       return { icon: 'i-server', tone: 'tone-proxy' };
@@ -656,6 +634,8 @@ function buildSiteRow(site, index) {
   const row = createEl('article', 'list-row');
   row.setAttribute('role', 'listitem');
 
+  // WHY: keep linked local sites same-tab so browser back gestures return to the dashboard
+  // (Ctrl+Click / Ctrl+Enter opens a new tab; _blank is reserved for external Git links).
   const main = createEl('a', 'row-main row-main-link');
   main.href = site.url;
   const iconWrap = createItemIconWrap(site);
@@ -677,7 +657,7 @@ function buildSiteRow(site, index) {
   }
 
   const meta = createEl('div', 'row-meta');
-  meta.append(createEl('span', '', PRETTY_DRIVERS[site.driver] ?? site.driver));
+  meta.append(createEl('span', '', site.driverLabel ?? site.driver));
   meta.append(createEl('span', 'meta-sep', '·'));
   const target = createEl('span', 'meta-path mono', formatTarget(site));
   target.title = site.mode === 'static' ? site.documentRoot : site.upstream;
@@ -780,7 +760,7 @@ function buildWebAppRow(project, index) {
   }
 
   const meta = createEl('div', 'row-meta');
-  meta.append(createEl('span', '', project.kindLabel ?? PRETTY_DRIVERS[project.driver] ?? project.driver));
+  meta.append(createEl('span', '', project.kindLabel ?? project.driver));
   const targetText = formatTarget(project);
   if (targetText) {
     meta.append(createEl('span', 'meta-sep', '·'));
@@ -898,7 +878,7 @@ function buildOtherProjectRow(project, index) {
   }
   if (project.kind !== 'dashboard') {
     menu.append(
-      createMenuItem('i-link', 'Link as .test…', () => {
+      createMenuItem('i-link', `Link as .${state.tld}…`, () => {
         closePopover(menu);
         openLinkDialogForProject(project);
       }),
@@ -981,7 +961,7 @@ function createMenuItem(symbolId, label, onClick, isDanger = false) {
 
 function resetLinkDialogForCreate() {
   state.editingServerName = null;
-  elements.linkDialogTitle.textContent = 'Link .test Site';
+  elements.linkDialogTitle.textContent = `Link .${state.tld} Site`;
   elements.linkSubmitBtn.textContent = 'Link Site';
   elements.linkSiteName.value = '';
   elements.linkProjectDir.value = '';
@@ -1011,7 +991,7 @@ function relativeSubdir(projectRoot, documentRoot) {
 
 function openLinkDialogForProject(project) {
   state.editingServerName = null;
-  elements.linkDialogTitle.textContent = 'Link .test Site';
+  elements.linkDialogTitle.textContent = `Link .${state.tld} Site`;
   elements.linkSubmitBtn.textContent = 'Link Site';
   elements.linkSiteName.value = project.name;
   elements.linkProjectDir.value = project.path;
